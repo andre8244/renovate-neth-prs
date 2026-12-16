@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { ref, useTemplateRef, watch } from 'vue'
+import { nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faArrowRotateLeft, faLink } from '@fortawesome/free-solid-svg-icons'
+import {
+  faArrowRotateLeft,
+  faArrowUpRightFromSquare,
+  faLink,
+} from '@fortawesome/free-solid-svg-icons'
 import {
   NeButton,
   NeHeading,
+  NeLink,
   NeSideDrawer,
   NeTextArea,
   NeTextInput,
@@ -18,10 +23,18 @@ import {
   settingsLink,
   type Settings,
 } from '@/lib/settings'
+import { auth, setAuth } from '@/lib/auth'
+import { checkToken } from '@/lib/github'
 
-const { isShown, settings } = defineProps<{
+// the token page of GitHub, with the scope and the note filled in
+const NEW_TOKEN_URL =
+  'https://github.com/settings/tokens/new?scopes=repo&description=renovate-neth-prs'
+
+const { isShown, settings, focusToken = false } = defineProps<{
   isShown: boolean
   settings: Settings
+  // give the focus to the token field when the drawer opens
+  focusToken?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -36,10 +49,13 @@ const authors = ref('')
 const excludedRepositories = ref('')
 const excludedWords = ref('')
 const refreshMinutes = ref('')
+const token = ref('')
+const isSaving = ref(false)
 
 const errors = ref<Record<string, string>>({})
 const copyStatus = ref<'idle' | 'copied' | 'failed'>('idle')
 
+const tokenRef = useTemplateRef('tokenRef')
 const organizationsRef = useTemplateRef('organizationsRef')
 const authorsRef = useTemplateRef('authorsRef')
 const excludedRepositoriesRef = useTemplateRef('excludedRepositoriesRef')
@@ -59,8 +75,13 @@ watch(
   (shown) => {
     if (shown) {
       fill(settings)
+      token.value = auth.value?.token ?? ''
       errors.value = {}
       copyStatus.value = 'idle'
+      if (focusToken) {
+        // after the drawer has moved the focus to its first control
+        void nextTick(() => setTimeout(() => focusElement(tokenRef), 100))
+      }
     }
   },
   { immediate: true },
@@ -111,10 +132,45 @@ function validate(): Settings | null {
   })
 }
 
-function save() {
+const TOKEN_ERRORS = {
+  invalid: 'settings.token_invalid',
+  missingScope: 'settings.token_missing_scope',
+  network: 'settings.token_network_error',
+  server: 'settings.token_server_error',
+} as const
+
+// checks a new token with GitHub; returns false after showing what is wrong
+async function saveToken(): Promise<boolean> {
+  const value = token.value.trim()
+  if (value === (auth.value?.token ?? '')) {
+    return true
+  }
+  if (!value) {
+    setAuth(null)
+    return true
+  }
+  const check = await checkToken(value)
+  if (!check.ok) {
+    errors.value = { ...errors.value, token: t(TOKEN_ERRORS[check.reason]) }
+    focusElement(tokenRef)
+    return false
+  }
+  setAuth({ token: value, login: check.login })
+  return true
+}
+
+async function save() {
   const values = validate()
-  if (values) {
-    emit('save', values)
+  if (!values) {
+    return
+  }
+  isSaving.value = true
+  try {
+    if (await saveToken()) {
+      emit('save', values)
+    }
+  } finally {
+    isSaving.value = false
   }
 }
 
@@ -145,6 +201,32 @@ async function copyLink() {
     @close="emit('close')"
   >
     <form class="flex flex-col gap-6" novalidate @submit.prevent="save">
+      <section class="border-b border-gray-200 pb-6 dark:border-gray-700">
+        <NeHeading tag="h6" class="mb-2">{{ t('settings.token_title') }}</NeHeading>
+        <p class="text-tertiary-neutral mb-2">{{ t('settings.token_description') }}</p>
+        <NeLink :href="NEW_TOKEN_URL" target="_blank" rel="noopener noreferrer" class="mb-4 inline-block">
+          {{ t('settings.create_token') }}
+          <FontAwesomeIcon :icon="faArrowUpRightFromSquare" class="ml-0.5 size-3" aria-hidden="true" />
+          <span class="sr-only">({{ t('table.opens_in_new_tab') }})</span>
+        </NeLink>
+        <NeTextInput
+          ref="tokenRef"
+          v-model="token"
+          is-password
+          autocomplete="off"
+          spellcheck="false"
+          :label="t('settings.token')"
+          :helper-text="
+            auth && token.trim() === auth.token
+              ? t('settings.token_helper_login', { login: auth.login })
+              : t('settings.token_helper')
+          "
+          :invalid-message="errors.token"
+          :show-password-label="t('settings.show_token')"
+          :hide-password-label="t('settings.hide_token')"
+        />
+      </section>
+
       <NeTextArea
         ref="organizationsRef"
         v-model="organizations"
@@ -221,7 +303,9 @@ async function copyLink() {
           <NeButton kind="tertiary" size="lg" @click="emit('close')">
             {{ t('common.cancel') }}
           </NeButton>
-          <NeButton type="submit" kind="primary" size="lg">{{ t('common.save') }}</NeButton>
+          <NeButton type="submit" kind="primary" size="lg" :loading="isSaving" :disabled="isSaving">
+            {{ t('common.save') }}
+          </NeButton>
         </div>
       </div>
     </form>

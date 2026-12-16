@@ -1,9 +1,15 @@
 // Loads the pull requests of the search query, keeps the last result in the
 // browser so that the page opens with data, and refreshes it while the page
-// is visible
+// is visible. With a token, the search also sees private repositories.
 
 import { onBeforeUnmount, onMounted, ref, shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
-import { fetchPullRequests, RateLimitError, ResponseError, type FetchResult } from '@/lib/github'
+import {
+  fetchPullRequests,
+  RateLimitError,
+  ResponseError,
+  UnauthorizedError,
+  type FetchResult,
+} from '@/lib/github'
 
 const CACHE_KEY = 'renovate-neth-prs:cache:v1'
 // how often the page checks whether the data is due for a refresh
@@ -13,13 +19,19 @@ export type LoadError =
   | { kind: 'rateLimit'; resetAt: Date }
   | { kind: 'network' }
   | { kind: 'server'; status: number }
+  | { kind: 'unauthorized' }
 
-type CachedResult = FetchResult & { query: string; fetchedAt: string }
+// authenticated: the result may hold private repositories, shown only while there is a token
+type CachedResult = FetchResult & { query: string; authenticated: boolean; fetchedAt: string }
 
-function readCache(query: string): CachedResult | null {
+function readCache(query: string, authenticated: boolean): CachedResult | null {
   try {
     const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null') as CachedResult | null
-    return cached?.query === query && Array.isArray(cached.pullRequests) ? cached : null
+    return cached?.query === query &&
+      cached.authenticated === authenticated &&
+      Array.isArray(cached.pullRequests)
+      ? cached
+      : null
   } catch {
     return null
   }
@@ -36,6 +48,7 @@ function writeCache(result: CachedResult): void {
 export function usePullRequests(
   query: MaybeRefOrGetter<string>,
   refreshMinutes: MaybeRefOrGetter<number>,
+  token: MaybeRefOrGetter<string | undefined>,
 ) {
   const data = shallowRef<CachedResult | null>(null)
   const loading = ref(false)
@@ -45,13 +58,19 @@ export function usePullRequests(
 
   async function refresh(): Promise<void> {
     const currentQuery = toValue(query)
+    const currentToken = toValue(token)
     controller?.abort()
     const ownController = new AbortController()
     controller = ownController
     loading.value = true
     try {
-      const result = await fetchPullRequests(currentQuery, ownController.signal)
-      const cached = { ...result, query: currentQuery, fetchedAt: new Date().toISOString() }
+      const result = await fetchPullRequests(currentQuery, currentToken, ownController.signal)
+      const cached = {
+        ...result,
+        query: currentQuery,
+        authenticated: !!currentToken,
+        fetchedAt: new Date().toISOString(),
+      }
       data.value = cached
       error.value = null
       writeCache(cached)
@@ -59,7 +78,9 @@ export function usePullRequests(
       if (ownController.signal.aborted) {
         return
       }
-      if (caught instanceof RateLimitError) {
+      if (caught instanceof UnauthorizedError) {
+        error.value = { kind: 'unauthorized' }
+      } else if (caught instanceof RateLimitError) {
         error.value = { kind: 'rateLimit', resetAt: caught.resetAt }
       } else if (caught instanceof ResponseError) {
         error.value = { kind: 'server', status: caught.status }
@@ -76,6 +97,10 @@ export function usePullRequests(
 
   function isDue(): boolean {
     if (loading.value || document.visibilityState !== 'visible') {
+      return false
+    }
+    if (error.value?.kind === 'unauthorized') {
+      // the same token fails again: wait for a new one
       return false
     }
     if (error.value?.kind === 'rateLimit') {
@@ -99,12 +124,12 @@ export function usePullRequests(
   }
 
   function load(): void {
-    data.value = readCache(toValue(query))
+    data.value = readCache(toValue(query), !!toValue(token))
     error.value = null
     refreshIfDue()
   }
 
-  watch(() => toValue(query), load)
+  watch([() => toValue(query), () => toValue(token)], load)
 
   onMounted(() => {
     load()

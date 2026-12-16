@@ -6,7 +6,9 @@ import {
   faArrowsRotate,
   faArrowUpRightFromSquare,
   faChevronDown,
+  faCheck,
   faChevronUp,
+  faCodeMerge,
   faCodePullRequest,
   faGear,
   faMagnifyingGlass,
@@ -35,6 +37,7 @@ import {
   type NeDropdownItem,
   type SortEvent,
 } from '@nethesis/vue-components'
+import MergeDrawer from '@/components/MergeDrawer.vue'
 import SettingsDrawer from '@/components/SettingsDrawer.vue'
 import UpdatingTableContainer from '@/components/UpdatingTableContainer.vue'
 import { usePullRequests } from '@/composables/usePullRequests'
@@ -45,6 +48,7 @@ import {
   groupByUpdate,
   isExcluded,
   matchesText,
+  updateOf,
   type GroupSortKey,
   type PullRequest,
   type SortKey,
@@ -58,6 +62,7 @@ import {
   settingsFromHash,
   type Settings,
 } from '@/lib/settings'
+import { auth } from '@/lib/auth'
 
 const { t, locale } = useI18n()
 
@@ -67,6 +72,13 @@ const savedSettings = ref<Settings>(loadSettings())
 const sharedSettings = ref<Settings | null>(settingsFromHash(window.location.hash))
 const settings = computed(() => sharedSettings.value ?? savedSettings.value)
 const isShownSettings = ref(false)
+// opened from the token badge: the token field gets the focus
+const focusTokenOnOpen = ref(false)
+
+function openSettings(focusToken = false) {
+  focusTokenOnOpen.value = focusToken
+  isShownSettings.value = true
+}
 
 function clearHash() {
   if (window.location.hash.startsWith(SETTINGS_HASH_PREFIX)) {
@@ -115,13 +127,28 @@ const query = computed(() => searchQuery(settings.value))
 const { data, loading, error, refresh } = usePullRequests(
   query,
   () => settings.value.refreshMinutes,
+  () => auth.value?.token,
 )
+
+// the search API lists a merged pull request as open for a while: hide the
+// ones merged from this page for some minutes
+const MERGED_HIDDEN_MS = 10 * 60_000
+const recentlyMerged = ref(new Map<string, number>())
+
+function isRecentlyMerged(url: string): boolean {
+  const mergedAt = recentlyMerged.value.get(url)
+  return mergedAt !== undefined && Date.now() - mergedAt < MERGED_HIDDEN_MS
+}
 
 const isFirstLoad = computed(() => !data.value && !error.value)
 const now = computed(() => (data.value ? new Date(data.value.fetchedAt) : new Date()))
 
+const loadedPullRequests = computed(() =>
+  (data.value?.pullRequests ?? []).filter((pullRequest) => !isRecentlyMerged(pullRequest.url)),
+)
+
 const visiblePullRequests = computed(() =>
-  (data.value?.pullRequests ?? []).filter(
+  loadedPullRequests.value.filter(
     (pullRequest) =>
       !isExcluded(pullRequest, {
         repositories: settings.value.excludedRepositories,
@@ -130,7 +157,7 @@ const visiblePullRequests = computed(() =>
   ),
 )
 const hiddenCount = computed(
-  () => (data.value?.pullRequests.length ?? 0) - visiblePullRequests.value.length,
+  () => loadedPullRequests.value.length - visiblePullRequests.value.length,
 )
 
 // view: filters and sorting, kept in the browser for the next visit
@@ -271,8 +298,45 @@ function repositoryCount(group: UpdateGroup): number {
   return new Set(group.pullRequests.map((pullRequest) => pullRequest.repository)).size
 }
 
+// merge: the pull requests of one update, among the filtered ones
+
+const mergeGroup = ref<UpdateGroup | null>(null)
+const isShownMerge = ref(false)
+
+function openMerge(group: UpdateGroup) {
+  mergeGroup.value = group
+  isShownMerge.value = true
+}
+
+function mergeSimilar(pullRequest: PullRequest) {
+  const key = updateOf(pullRequest.title).toLowerCase()
+  const group = groupByUpdate(filteredPullRequests.value).find((item) => item.key === key)
+  if (group) {
+    openMerge(group)
+  }
+}
+
+function onMerged(urls: string[]) {
+  if (!urls.length) {
+    return
+  }
+  const merged = new Map(recentlyMerged.value)
+  urls.forEach((url) => merged.set(url, Date.now()))
+  recentlyMerged.value = merged
+  void refresh()
+}
+
 function rowMenu(pullRequest: PullRequest): NeDropdownItem[] {
   return [
+    ...(auth.value
+      ? [
+          {
+            id: 'merge-similar',
+            label: t('table.merge_similar'),
+            action: () => mergeSimilar(pullRequest),
+          },
+        ]
+      : []),
     {
       id: 'hide-repository',
       label: t('table.hide_repository'),
@@ -303,8 +367,12 @@ const errorDescription = computed(() => {
   if (!error.value) {
     return ''
   }
+  if (error.value.kind === 'unauthorized') {
+    return t('states.token_refused')
+  }
   if (error.value.kind === 'rateLimit') {
-    return t('states.rate_limit', { time: timeFormat.value.format(error.value.resetAt) })
+    const time = timeFormat.value.format(error.value.resetAt)
+    return auth.value ? t('states.rate_limit_token', { time }) : t('states.rate_limit', { time })
   }
   if (error.value.kind === 'network') {
     return t('states.network_error')
@@ -330,6 +398,21 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
         <p class="text-tertiary-neutral max-w-2xl">{{ t('page.description') }}</p>
       </div>
       <div class="flex flex-wrap items-center gap-3">
+        <!-- custom markup: a badge that opens the settings, no component does both -->
+        <button
+          type="button"
+          class="focus-visible:ring-primary-500 dark:focus-visible:ring-primary-300 cursor-pointer rounded-full focus:outline-hidden focus-visible:ring-2"
+          @click="openSettings(true)"
+        >
+          <NeBadgeV2 v-if="auth" kind="green">
+            <FontAwesomeIcon :icon="faCheck" aria-hidden="true" />
+            {{ t('page.token_of', { login: auth.login })
+            }}<span class="sr-only">, {{ t('page.edit_token') }}</span>
+          </NeBadgeV2>
+          <NeBadgeV2 v-else kind="gray">
+            {{ t('page.no_token') }}<span class="sr-only">, {{ t('page.add_token') }}</span>
+          </NeBadgeV2>
+        </button>
         <span v-if="lastUpdated" class="text-tertiary-neutral">
           {{ t('page.last_updated', { time: lastUpdated }) }}
         </span>
@@ -339,7 +422,7 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
           </template>
           {{ t('page.refresh') }}
         </NeButton>
-        <NeButton kind="secondary" @click="isShownSettings = true">
+        <NeButton kind="secondary" @click="openSettings()">
           <template #prefix>
             <FontAwesomeIcon :icon="faGear" aria-hidden="true" />
           </template>
@@ -367,6 +450,8 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
       kind="error"
       :title="t('states.cannot_retrieve')"
       :description="errorDescription"
+      :primary-button-label="error.kind === 'unauthorized' ? t('states.edit_settings') : ''"
+      @primary-click="openSettings(true)"
     />
 
     <template v-else>
@@ -376,7 +461,9 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
         kind="error"
         :title="t('states.cannot_retrieve')"
         :description="errorDescription"
+        :primary-button-label="error.kind === 'unauthorized' ? t('states.edit_settings') : ''"
         class="mb-6"
+        @primary-click="openSettings(true)"
       />
       <NeInlineNotification
         v-if="data?.incomplete"
@@ -462,7 +549,7 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
         :description="t('states.all_hidden')"
         class="bg-white dark:bg-gray-950"
       >
-        <NeButton kind="tertiary" size="lg" @click="isShownSettings = true">
+        <NeButton kind="tertiary" size="lg" @click="openSettings()">
           {{ t('states.edit_settings') }}
         </NeButton>
       </NeEmptyState>
@@ -563,7 +650,7 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
           v-else
           :aria-label="t('table.pull_requests')"
           :loading="isFirstLoad"
-          :skeleton-columns="3"
+          :skeleton-columns="auth ? 4 : 3"
           :skeleton-rows="8"
           :sort-key="groupSortKey"
           :sort-descending="sortDescending"
@@ -578,6 +665,9 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
             </NeTableHeadCell>
             <NeTableHeadCell sortable column-key="createdAt" @sort="onSort">
               {{ t('table.opened') }}
+            </NeTableHeadCell>
+            <NeTableHeadCell v-if="auth">
+              <span class="sr-only">{{ t('table.actions') }}</span>
             </NeTableHeadCell>
           </NeTableHead>
           <NeTableBody>
@@ -618,6 +708,16 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                     </div>
                   </div>
                 </NeTableCell>
+                <NeTableCell v-if="auth" :data-label="t('table.actions')">
+                  <div class="flex lg:justify-end">
+                    <NeButton kind="tertiary" size="sm" @click="openMerge(group)">
+                      <template #prefix>
+                        <FontAwesomeIcon :icon="faCodeMerge" aria-hidden="true" />
+                      </template>
+                      {{ t('table.merge') }}<span class="sr-only">&nbsp;{{ group.update }}</span>
+                    </NeButton>
+                  </div>
+                </NeTableCell>
               </NeTableRow>
               <template v-if="expandedGroups.has(group.key)">
                 <NeTableRow v-for="pullRequest in group.pullRequests" :key="pullRequest.url">
@@ -654,6 +754,7 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                       </div>
                     </div>
                   </NeTableCell>
+                  <NeTableCell v-if="auth" />
                 </NeTableRow>
               </template>
             </template>
@@ -677,13 +778,26 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
       </UpdatingTableContainer>
     </template>
 
-    <p class="text-tertiary-neutral mt-8 max-w-2xl text-xs">{{ t('page.data_source') }}</p>
+    <p class="text-tertiary-neutral mt-8 max-w-2xl text-xs">
+      {{ auth ? t('page.data_source_token', { login: auth.login }) : t('page.data_source') }}
+    </p>
 
     <SettingsDrawer
       :is-shown="isShownSettings"
       :settings="settings"
+      :focus-token="focusTokenOnOpen"
       @close="isShownSettings = false"
       @save="saveFromDrawer"
+    />
+    <MergeDrawer
+      v-if="auth"
+      :is-shown="isShownMerge"
+      :update="mergeGroup?.update ?? ''"
+      :pull-requests="mergeGroup?.pullRequests ?? []"
+      :token="auth.token"
+      :viewer="auth.login"
+      @close="isShownMerge = false"
+      @done="onMerged"
     />
   </main>
 </template>

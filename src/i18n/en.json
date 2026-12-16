@@ -13,7 +13,12 @@
     "refresh": "Refresh",
     "settings": "Settings",
     "last_updated": "Updated at {time}",
-    "data_source": "Data from the GitHub search API: public repositories only. Without signing in, GitHub allows 10 searches a minute for each network, shared by everyone in the office."
+    "data_source": "Data from the GitHub search API. Without a token, the page shows only public repositories, and GitHub allows 10 searches a minute for each network, shared by everyone in the office.",
+    "data_source_token": "Data from the GitHub search API, with the token of {login}: public repositories and the private ones the token can access.",
+    "token_of": "Token: {login}",
+    "no_token": "No token",
+    "add_token": "Add token",
+    "edit_token": "Edit token"
   },
   "toolbar": {
     "filter_pull_requests": "Filter pull requests",
@@ -50,7 +55,9 @@
     "next_page": "Go to next page",
     "pagination": "Pagination",
     "range_of_total": "of",
-    "page_size": "Show"
+    "page_size": "Show",
+    "merge": "Merge",
+    "merge_similar": "Merge similar"
   },
   "states": {
     "cannot_retrieve": "Cannot retrieve pull requests",
@@ -65,7 +72,9 @@
     "no_pull_requests_found": "No pull requests found",
     "try_changing_filters": "Try changing your search filters.",
     "all_hidden": "Your settings hide every open pull request.",
-    "edit_settings": "Edit settings"
+    "edit_settings": "Edit settings",
+    "rate_limit_token": "GitHub limits the searches of each account. The page tries again at {time}.",
+    "token_refused": "GitHub refuses your token: it may have expired or been revoked. Enter a new token in the settings."
   },
   "settings": {
     "title": "Settings",
@@ -85,13 +94,61 @@
     "refresh_interval_invalid": "Enter a whole number of minutes, at least {min}",
     "restore_defaults": "Restore defaults",
     "share_title": "Share settings",
-    "share_description": "Copy a link that opens this page with the settings above. Whoever opens it can save them as their own.",
+    "share_description": "Copy a link that opens this page with the settings above. Whoever opens it can save them as their own. The link never includes your token.",
     "copy_link": "Copy link",
     "link_copied": "Link copied",
     "cannot_copy_link": "Cannot copy link",
     "shared_title": "Settings from a shared link",
     "shared_description": "The page shows the settings of the link you opened. Save them to replace your settings, or discard them to go back to yours.",
     "save_settings": "Save settings",
-    "discard": "Discard"
+    "discard": "Discard",
+    "token_title": "GitHub token",
+    "token_description": "With a token, the page also shows the pull requests of private repositories, and you can merge pull requests. Create a personal access token (classic) with only the repo scope and a short expiration.",
+    "create_token": "Create token on GitHub",
+    "token": "Personal access token",
+    "token_helper": "Kept only in this browser tab, until you close it. Shared links never include it.",
+    "token_helper_login": "Token of {login}. Kept only in this browser tab, until you close it. Shared links never include it.",
+    "show_token": "Show token",
+    "hide_token": "Hide token",
+    "token_invalid": "GitHub refuses this token. Check that you copied all of it and that it has not expired",
+    "token_missing_scope": "Add the repo scope to this token",
+    "token_network_error": "Cannot verify the token. Check your connection",
+    "token_server_error": "Cannot verify the token. Try again later"
+  },
+  "merge": {
+    "title": "Merge pull requests",
+    "description": "Pull requests whose checks pass are squash merged with your account, and their branches are deleted. Those waiting for a review are approved first. A branch behind its base branch is updated instead: its checks run again, so merge it later.",
+    "merge": "Merge",
+    "update_branches": "Update branches",
+    "loading": "Loading pull requests…",
+    "cannot_retrieve": "Cannot retrieve pull requests",
+    "summary": "{ready} ready to merge · {behind} to update · {skipped} skipped",
+    "progress": "Merging {done} of {total}…",
+    "result": "{merged} merged · {updated} updated · {failed} failed · {skipped} skipped",
+    "will_approve": "Waiting for a review: you approve it",
+    "will_update": "Behind its base branch: it is updated",
+    "branch_not_deleted": "The branch could not be deleted",
+    "status": {
+      "ready": "Ready",
+      "behind": "Behind",
+      "pending": "Checks running",
+      "failing": "Checks failing",
+      "noChecks": "No checks",
+      "conflict": "Conflicts",
+      "draft": "Draft",
+      "closed": "Closed",
+      "unknown": "Mergeability unknown",
+      "unavailable": "Not found"
+    },
+    "result_status": {
+      "working": "Merging…",
+      "updating": "Updating…",
+      "merged": "Merged",
+      "updated": "Branch updated",
+      "failed": "Failed",
+      "skipped": "Skipped"
+    },
+    "network_error": "Network error. Check your connection.",
+    "rate_limit": "GitHub limits the requests of your account. Try again at {time}."
   }
 }

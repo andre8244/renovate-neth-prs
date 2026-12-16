@@ -7,16 +7,32 @@ https://andre8244.github.io/renovate-neth-prs/
 
 ## What it does
 
-- Reads the open pull requests from the GitHub search API, directly from the browser, without
-  signing in: only public repositories are listed.
+- Reads the open pull requests from the GitHub search API, directly from the browser. Without a
+  token, only public repositories are listed.
 - Hides the repositories and the title words of your settings. Settings stay in your browser
   (`localStorage`); **Settings › Copy link** shares them with a colleague, who can save them.
 - Groups the pull requests of the same update, such as one dependency bumped in every module.
 - Refreshes every 15 minutes while the page is visible, and keeps the last result for the next
   visit.
 
-Without signing in, GitHub allows 10 searches a minute for each IP address, shared by everyone
+Without a token, GitHub allows 10 searches a minute for each IP address, shared by everyone
 behind the same office network. One refresh takes one search for every 100 pull requests.
+
+## GitHub token
+
+In **Settings › GitHub token** you can paste a personal access token (classic) with only the
+`repo` scope; give it a short expiration. With it, the page:
+
+- lists the pull requests of private repositories too, and allows 30 searches a minute;
+- merges the pull requests of one update, like
+  [merge-similar-renovate-prs](https://github.com/andre8244/merge-similar-renovate-prs): the
+  **Merge** button of a group, or **Merge similar** in the menu of a row. Pull requests whose
+  checks pass are approved when they wait for a review, squash merged and their branch deleted;
+  branches behind their base branch are updated, to merge at a later run.
+
+The token stays in `sessionStorage`: it is gone when the tab closes, and shared links never
+include it. The published page has a Content Security Policy that lets it send requests only to
+`api.github.com` and run only its own scripts.
 
 ## Development
 
@@ -26,7 +42,7 @@ following the [Nebula Design System](https://nethesis.github.io/nebula-design-sy
 ```sh
 npm ci
 npm run dev       # http://localhost:5173
-npm test          # unit tests of filters, grouping and settings
+npm test          # unit tests of filters, grouping, settings and merge states
 npm run build     # type-check and build to dist/
 ```
 
