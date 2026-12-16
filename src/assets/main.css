@@ -26,9 +26,12 @@
   --color-primary-900: var(--color-fuchsia-900);
   --color-primary-950: var(--color-fuchsia-950);
 
+  /* motion duration of state feedback and small components */
+  --duration-small: 200ms;
   /* how long a reload runs before its indicator shows */
   --duration-loading-delay: 500ms;
-  --animate-delayed-fade-in: fade-in 200ms ease-in var(--duration-loading-delay) both;
+  --animate-delayed-fade-in: fade-in var(--duration-small) ease-in var(--duration-loading-delay)
+    both;
 
   @keyframes fade-in {
     from {
@@ -45,22 +48,29 @@
   /* Elevation/L1 */
   --elevation-1: var(--color-gray-50);
   /* Text/Primary neutral */
-  --text-primary-neutral: var(--color-gray-900);
+  --primary-neutral: var(--color-gray-900);
   /* Text/Tertiary neutral */
-  --text-tertiary-neutral: var(--color-gray-600);
+  --tertiary-neutral: var(--color-gray-600);
 }
 .dark {
   --elevation-1: var(--color-gray-900);
-  --text-primary-neutral: var(--color-gray-50);
-  --text-tertiary-neutral: var(--color-gray-400);
+  --primary-neutral: var(--color-gray-50);
+  --tertiary-neutral: var(--color-gray-400);
 }
 @theme inline {
   --color-elevation-1: var(--elevation-1);
-  --color-primary-neutral: var(--text-primary-neutral);
-  --color-tertiary-neutral: var(--text-tertiary-neutral);
+  --color-primary-neutral: var(--primary-neutral);
+  --color-tertiary-neutral: var(--tertiary-neutral);
 }
 
 @layer base {
+  /* Font Awesome icons are inline: the Tailwind CSS reset (svg { display: block }) wins over
+     the Font Awesome styles, which are in a lower layer */
+  .svg-inline--fa {
+    display: inline-block;
+    vertical-align: -0.125em;
+  }
+
   button:not(:disabled),
   [role='button']:not(:disabled) {
     cursor: pointer;
@@ -68,6 +78,5 @@
 
   body {
     @apply bg-elevation-1 text-primary-neutral text-sm;
-    font-family: 'Poppins', ui-sans-serif, system-ui, sans-serif;
   }
 }

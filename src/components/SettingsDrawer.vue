@@ -26,9 +26,9 @@ import {
 import { auth, setAuth } from '@/lib/auth'
 import { checkToken } from '@/lib/github'
 
-// the token page of GitHub, with the scope and the note filled in
+// the token page of GitHub, with the scopes and the note filled in
 const NEW_TOKEN_URL =
-  'https://github.com/settings/tokens/new?scopes=repo&description=renovate-neth-prs'
+  'https://github.com/settings/tokens/new?scopes=repo,workflow&description=renovate-neth-prs'
 
 const { isShown, settings, focusToken = false } = defineProps<{
   isShown: boolean

@@ -63,7 +63,6 @@
     "range_of_total": "of",
     "page_size": "Show",
     "merge": "Merge",
-    "merge_similar": "Merge similar",
     "hidden": "Hidden",
     "hide_pull_request": "Hide pull request",
     "unhide_pull_request": "Unhide pull request",
@@ -116,7 +115,7 @@
     "save_settings": "Save settings",
     "discard": "Discard",
     "token_title": "GitHub token",
-    "token_description": "With a token, the page also shows the pull requests of private repositories, and you can merge pull requests. Create a personal access token (classic) with only the repo scope and a short expiration.",
+    "token_description": "With a token, the page also shows the pull requests of private repositories, and you can merge pull requests. Create a personal access token (classic) with only the repo and workflow scopes and a short expiration: workflow is needed to merge the pull requests that update GitHub Actions.",
     "create_token": "Create token on GitHub",
     "token": "Personal access token",
     "token_helper": "Kept only in this browser tab, until you close it. Shared links never include it.",
@@ -124,7 +123,7 @@
     "show_token": "Show token",
     "hide_token": "Hide token",
     "token_invalid": "GitHub refuses this token. Check that you copied all of it and that it has not expired",
-    "token_missing_scope": "Add the repo scope to this token",
+    "token_missing_scope": "Add the repo and workflow scopes to this token",
     "token_network_error": "Cannot verify the token. Check your connection",
     "token_server_error": "Cannot verify the token. Try again later"
   },
@@ -162,6 +161,19 @@
       "skipped": "Skipped"
     },
     "network_error": "Network error. Check your connection.",
-    "rate_limit": "GitHub limits the requests of your account. Try again at {time}."
+    "rate_limit": "GitHub limits the requests of your account. Try again at {time}.",
+    "workflow_scope": "This pull request changes a GitHub Actions workflow: your token needs the workflow scope. Create a new token and enter it in the settings.",
+    "scope": "Pull requests to merge",
+    "scope_similar": "All similar pull requests ({count})",
+    "scope_one": "Only this pull request"
+  },
+  "toast": {
+    "undo": "Undo",
+    "pull_request_hidden": "Pull request hidden",
+    "pull_request_hidden_description": "Pull request {name} has been hidden",
+    "update_hidden": "Update hidden",
+    "update_hidden_description": "Update {name} has been hidden",
+    "repository_excluded": "Repository excluded",
+    "repository_excluded_description": "Repository {name} has been added to the excluded repositories of your settings"
   }
 }

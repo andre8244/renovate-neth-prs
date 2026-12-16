@@ -2,6 +2,7 @@
 // The pull requests of one update, with what the merge does to each of them:
 // merge the ready ones, update the ones behind their base branch, skip the
 // rest. The list is read again from GitHub every time the drawer opens.
+// Opened from one pull request, it merges all the similar ones or only that one.
 
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -11,6 +12,7 @@ import {
   NeBadgeV2,
   NeButton,
   NeInlineNotification,
+  NeRadioSelection,
   NeSideDrawer,
   NeSkeleton,
   type NeBadgeV2Kind,
@@ -28,10 +30,12 @@ import {
 } from '@/lib/merge'
 import type { PullRequest } from '@/lib/pullRequests'
 
-const { isShown, update, pullRequests, token, viewer } = defineProps<{
+const { isShown, update, pullRequests, pullRequest, token, viewer } = defineProps<{
   isShown: boolean
   update: string
   pullRequests: PullRequest[]
+  // the pull request the drawer opened from, one of pullRequests
+  pullRequest?: PullRequest
   token: string
   // the GitHub account of the token
   viewer: string
@@ -59,6 +63,23 @@ const results = shallowRef(new Map<string, RowResult>())
 const loadError = shallowRef<unknown>(null)
 let controller: AbortController | null = null
 
+type Scope = 'similar' | 'one'
+
+// the pull request the drawer opened from, when the update has others
+const origin = shallowRef<PullRequest | null>(null)
+const scope = ref<Scope>('similar')
+
+const scopeOptions = computed(() => [
+  {
+    id: 'similar',
+    label: t('merge.scope_similar', { count: items.value.length }),
+  },
+  {
+    id: 'one',
+    label: t('merge.scope_one'),
+  },
+])
+
 async function load() {
   controller?.abort()
   const ownController = new AbortController()
@@ -81,6 +102,8 @@ watch(
   (shown) => {
     if (shown) {
       items.value = [...pullRequests]
+      origin.value = pullRequest && pullRequests.length > 1 ? pullRequest : null
+      scope.value = 'similar'
       void load()
     } else {
       controller?.abort()
@@ -89,8 +112,15 @@ watch(
   { immediate: true },
 )
 
+// the pull requests to merge: all of them, or only the one the drawer opened from
+const scopedItems = computed(() =>
+  origin.value && scope.value === 'one'
+    ? items.value.filter((item) => item.url === origin.value?.url)
+    : items.value,
+)
+
 const rows = computed(() =>
-  items.value.map((pullRequest) => {
+  scopedItems.value.map((pullRequest) => {
     const rowDetails = details.value.get(pullRequest.url) ?? null
     const status = mergeStatus(rowDetails)
     return {
@@ -115,7 +145,7 @@ const counts = computed(() => {
     merged,
     updated,
     failed,
-    skipped: items.value.length - merged - updated - failed,
+    skipped: scopedItems.value.length - merged - updated - failed,
     done: all.filter((result) => result.kind !== 'working' && result.kind !== 'updating').length,
   }
 })
@@ -144,7 +174,9 @@ const statusText = computed(() => {
 })
 
 const primaryLabel = computed(() =>
-  readyRows.value.length || !behindRows.value.length ? t('merge.merge') : t('merge.update_branches'),
+  readyRows.value.length || !behindRows.value.length
+    ? t('merge.merge')
+    : t('merge.update_branches'),
 )
 
 function setResult(url: string, result: RowResult) {
@@ -190,7 +222,9 @@ function close() {
   }
 }
 
-const timeFormat = new Intl.DateTimeFormat(navigator.language, { timeStyle: 'short' })
+const timeFormat = new Intl.DateTimeFormat(navigator.language, {
+  timeStyle: 'short',
+})
 
 function errorText(error: unknown): string {
   if (error instanceof RateLimitError) {
@@ -200,6 +234,10 @@ function errorText(error: unknown): string {
     return t('states.token_refused')
   }
   if (error instanceof ResponseError) {
+    // a pull request that changes a GitHub Actions workflow, with a token without that scope
+    if (error.status === 403 && /\bworkflow\b.*\bscope\b/.test(error.apiMessage)) {
+      return t('merge.workflow_scope')
+    }
     // a message about the pull request, such as a merge method the repository refuses
     if (error.status < 500 && error.apiMessage) {
       return error.apiMessage.charAt(0).toUpperCase() + error.apiMessage.slice(1)
@@ -235,9 +273,15 @@ type Row = (typeof rows.value)[number]
 
 function badge(row: Row): { kind: NeBadgeV2Kind; text: string } {
   if (row.result) {
-    return { kind: RESULT_KINDS[row.result.kind], text: t(`merge.result_status.${row.result.kind}`) }
+    return {
+      kind: RESULT_KINDS[row.result.kind],
+      text: t(`merge.result_status.${row.result.kind}`),
+    }
   }
-  return { kind: STATUS_KINDS[row.status], text: t(`merge.status.${row.status}`) }
+  return {
+    kind: STATUS_KINDS[row.status],
+    text: t(`merge.status.${row.status}`),
+  }
 }
 
 function note(row: Row): string {
@@ -281,6 +325,14 @@ function note(row: Row): string {
         :description="errorText(loadError)"
       />
 
+      <NeRadioSelection
+        v-if="origin && phase !== 'error'"
+        v-model="scope"
+        :label="t('merge.scope')"
+        :options="scopeOptions"
+        :disabled="phase === 'running' || phase === 'done'"
+      />
+
       <!-- always in the page, so that screen readers announce each change -->
       <p role="status" :class="phase === 'loading' ? 'sr-only' : 'text-tertiary-neutral'">
         {{ statusText }}
@@ -290,7 +342,7 @@ function note(row: Row): string {
 
       <ul
         v-else-if="phase !== 'error'"
-        class="divide-y divide-gray-200 border-y border-gray-200 dark:divide-gray-700 dark:border-gray-700"
+        class="divide-y divide-gray-200 border-t border-gray-200 dark:divide-gray-700 dark:border-gray-700"
       >
         <li
           v-for="row in rows"
@@ -315,7 +367,9 @@ function note(row: Row): string {
               </span>
               <span class="sr-only">({{ t('table.opens_in_new_tab') }})</span>
             </a>
-            <p v-if="note(row)" class="text-tertiary-neutral mt-1 text-sm">{{ note(row) }}</p>
+            <p v-if="note(row)" class="text-tertiary-neutral mt-1 text-sm">
+              {{ note(row) }}
+            </p>
           </div>
           <NeBadgeV2 :kind="badge(row).kind" size="xs" class="shrink-0">
             {{ badge(row).text }}

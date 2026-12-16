@@ -12,9 +12,11 @@ https://andre8244.github.io/renovate-neth-prs/
 - Hides the repositories and the title words of your settings. Settings stay in your browser
   (`localStorage`); **Settings › Copy link** shares them with a colleague, who can save them.
 - Groups the pull requests of the same update, such as one dependency bumped in every module.
-- Hides single pull requests, or every pull request of an update, from the menu of a row:
-  they show again when Renovate moves them to a new version. The **Visibility** filter lists
-  them, to unhide them. Hidden pull requests stay in your browser, never in shared links.
+- Hides single pull requests from the menu of a row, or every pull request of an update from
+  the menu of its group, with **Group by update** on: they show again when Renovate moves
+  them to a new version. A toast with **Undo** follows each hide, and excluding a
+  repository. The **Visibility** filter lists them, to unhide them. Hidden pull requests
+  stay in your browser, never in shared links.
 - Refreshes every 15 minutes while the page is visible, and keeps the last result for the next
   visit.
 
@@ -24,14 +26,17 @@ behind the same office network. One refresh takes one search for every 100 pull 
 ## GitHub token
 
 In **Settings › GitHub token** you can paste a personal access token (classic) with only the
-`repo` scope; give it a short expiration. With it, the page:
+`repo` and `workflow` scopes; give it a short expiration. GitHub merges a pull request that
+changes a file in `.github/workflows`, such as an action update, only with `workflow`. With
+the token, the page:
 
 - lists the pull requests of private repositories too, and allows 30 searches a minute;
 - merges the pull requests of one update, like
   [merge-similar-renovate-prs](https://github.com/andre8244/merge-similar-renovate-prs): the
-  **Merge** button of a group, or **Merge similar** in the menu of a row. Pull requests whose
-  checks pass are approved when they wait for a review, squash merged and their branch deleted;
-  branches behind their base branch are updated, to merge at a later run.
+  **Merge** button of a group, or the **Merge** button of a row, which merges the similar pull
+  requests or only that one. Pull requests whose checks pass are approved when they wait for a
+  review, squash merged and their branch deleted; branches behind their base branch are
+  updated, to merge at a later run.
 
 The token stays in `sessionStorage`: it is gone when the tab closes, and shared links never
 include it. The published page has a Content Security Policy that lets it send requests only to

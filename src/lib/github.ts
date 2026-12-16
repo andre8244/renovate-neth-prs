@@ -143,6 +143,8 @@ export type TokenCheck =
 
 // a classic token lists its scopes in X-OAuth-Scopes; a fine-grained token
 // has no scopes, and GitHub checks its permissions on each request
+export const REQUIRED_SCOPES = ['repo', 'workflow']
+
 export async function checkToken(token: string): Promise<TokenCheck> {
   let response: Response
   try {
@@ -156,9 +158,14 @@ export async function checkToken(token: string): Promise<TokenCheck> {
   if (!response.ok) {
     return { ok: false, reason: 'server' }
   }
+  // a classic token lists its scopes: repo to read and merge, workflow to merge the pull
+  // requests that change a GitHub Actions workflow, such as an action update
   const scopes = response.headers.get('x-oauth-scopes')
-  if (scopes !== null && !scopes.split(',').some((scope) => scope.trim() === 'repo')) {
-    return { ok: false, reason: 'missingScope' }
+  if (scopes !== null) {
+    const granted = scopes.split(',').map((scope) => scope.trim())
+    if (!REQUIRED_SCOPES.every((scope) => granted.includes(scope))) {
+      return { ok: false, reason: 'missingScope' }
+    }
   }
   const user = (await response.json()) as { login?: unknown }
   return typeof user.login === 'string'

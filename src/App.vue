@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
@@ -17,6 +17,7 @@ import {
 import {
   NeBadgeV2,
   NeButton,
+  NeDropdown,
   NeDropdownFilterV2,
   NeEmptyState,
   NeHeading,
@@ -37,11 +38,12 @@ import {
   type NeDropdownItem,
   type SortEvent,
 } from '@nethesis/vue-components'
-import ActionsMenu from '@/components/ActionsMenu.vue'
 import MergeDrawer from '@/components/MergeDrawer.vue'
 import SettingsDrawer from '@/components/SettingsDrawer.vue'
+import ToastArea from '@/components/ToastArea.vue'
 import UpdatingTableContainer from '@/components/UpdatingTableContainer.vue'
 import { usePullRequests } from '@/composables/usePullRequests'
+import { useToasts } from '@/composables/useToasts'
 import {
   ageInDays,
   compareGroups,
@@ -77,6 +79,22 @@ import {
 import { auth } from '@/lib/auth'
 
 const { t, locale } = useI18n()
+const { show: showToast } = useToasts()
+
+// a toast that reports an action, with a button that undoes it
+function showUndoToast(title: string, description: string, undo: () => void) {
+  showToast(
+    {
+      kind: 'success',
+      title,
+      description,
+      firstButtonLabel: t('toast.undo'),
+      firstButtonAction: 'undo',
+      firstButtonKind: 'tertiary',
+    },
+    undo,
+  )
+}
 
 // settings: the saved ones, or the ones of a shared link until they are saved or discarded
 
@@ -123,14 +141,28 @@ function discardShared() {
   clearHash()
 }
 
-function excludeRepository(repository: string) {
+// the excluded repositories of the settings shown: the saved ones, or the ones of a shared link
+function setExcludedRepositories(change: (repositories: string[]) => string[]) {
   const values = settings.value
-  const updated = { ...values, excludedRepositories: [...values.excludedRepositories, repository] }
+  const updated = {
+    ...values,
+    excludedRepositories: change(values.excludedRepositories),
+  }
   if (sharedSettings.value) {
     sharedSettings.value = updated
   } else {
     storeSettings(updated)
   }
+}
+
+function excludeRepository(repository: string) {
+  setExcludedRepositories((repositories) => [...repositories, repository])
+  showUndoToast(
+    t('toast.repository_excluded'),
+    t('toast.repository_excluded_description', { name: repository }),
+    () =>
+      setExcludedRepositories((repositories) => repositories.filter((item) => item !== repository)),
+  )
 }
 
 // data
@@ -183,6 +215,24 @@ watch(data, (value) => {
     hidden.value = pruneHidden(hidden.value, value.pullRequests, new Date())
   }
 })
+
+function hideOnePullRequest(pullRequest: PullRequest) {
+  hidden.value = hidePullRequest(hidden.value, pullRequest, new Date())
+  showUndoToast(
+    t('toast.pull_request_hidden'),
+    t('toast.pull_request_hidden_description', {
+      name: `${pullRequest.repository}#${pullRequest.number}`,
+    }),
+    () => (hidden.value = unhidePullRequest(hidden.value, pullRequest)),
+  )
+}
+
+function hideOneUpdate(key: string, name: string) {
+  hidden.value = hideUpdate(hidden.value, key, new Date())
+  showUndoToast(t('toast.update_hidden'), t('toast.update_hidden_description', { name }), () => {
+    hidden.value = unhideUpdate(hidden.value, key)
+  })
+}
 
 function reasonOf(pullRequest: PullRequest) {
   return hiddenReason(pullRequest, hidden.value)
@@ -348,9 +398,12 @@ const pageGroups = computed(() =>
 )
 
 // a search, a filter, a sort or a new size brings the table back to its first page
-watch([textFilter, repositoryFilter, visibility, grouped, activeSortKey, sortDescending, pageSize], () => {
-  currentPage.value = 1
-})
+watch(
+  [textFilter, repositoryFilter, visibility, grouped, activeSortKey, sortDescending, pageSize],
+  () => {
+    currentPage.value = 1
+  },
+)
 watch(rowCount, (count) => {
   const lastPage = Math.max(1, Math.ceil(count / pageSize.value))
   if (currentPage.value > lastPage) {
@@ -379,16 +432,20 @@ function repositoryCount(group: UpdateGroup): number {
 const mergeGroup = ref<UpdateGroup | null>(null)
 const isShownMerge = ref(false)
 
-function openMerge(group: UpdateGroup) {
+// the merge of one pull request, which can also merge the similar ones
+const mergeOrigin = shallowRef<PullRequest | undefined>()
+
+function openMerge(group: UpdateGroup, pullRequest?: PullRequest) {
   mergeGroup.value = group
+  mergeOrigin.value = pullRequest
   isShownMerge.value = true
 }
 
-function mergeSimilar(pullRequest: PullRequest) {
+function mergeFrom(pullRequest: PullRequest) {
   const key = updateOf(pullRequest.title).toLowerCase()
   const group = groupByUpdate(filteredPullRequests.value).find((item) => item.key === key)
   if (group) {
-    openMerge(group)
+    openMerge(group, pullRequest)
   }
 }
 
@@ -402,7 +459,9 @@ function onMerged(urls: string[]) {
   void refresh()
 }
 
-function hideItems(pullRequest: PullRequest, inGroup: boolean): NeDropdownItem[] {
+// "Hide update" is only in the menu of a group, with Group by update on; "Unhide update" stays
+// in every row hidden with its update, so that the flat table can unhide it too
+function hideItems(pullRequest: PullRequest): NeDropdownItem[] {
   const reason = reasonOf(pullRequest)
   const key = updateKey(pullRequest.title)
   if (reason === 'pullRequest') {
@@ -427,18 +486,8 @@ function hideItems(pullRequest: PullRequest, inGroup: boolean): NeDropdownItem[]
     {
       id: 'hide-pull-request',
       label: t('table.hide_pull_request'),
-      action: () => (hidden.value = hidePullRequest(hidden.value, pullRequest, new Date())),
+      action: () => hideOnePullRequest(pullRequest),
     },
-    // in the grouped table, the menu of the update hides it
-    ...(inGroup
-      ? []
-      : [
-          {
-            id: 'hide-update',
-            label: t('table.hide_update'),
-            action: () => (hidden.value = hideUpdate(hidden.value, key, new Date())),
-          },
-        ]),
   ]
 }
 
@@ -455,23 +504,14 @@ function groupMenu(group: UpdateGroup): NeDropdownItem[] {
         {
           id: 'hide-update',
           label: t('table.hide_update'),
-          action: () => (hidden.value = hideUpdate(hidden.value, group.key, new Date())),
+          action: () => hideOneUpdate(group.key, group.update),
         },
       ]
 }
 
-function rowMenu(pullRequest: PullRequest, inGroup = false): NeDropdownItem[] {
+function rowMenu(pullRequest: PullRequest): NeDropdownItem[] {
   return [
-    ...(auth.value && !inGroup
-      ? [
-          {
-            id: 'merge-similar',
-            label: t('table.merge_similar'),
-            action: () => mergeSimilar(pullRequest),
-          },
-        ]
-      : []),
-    ...hideItems(pullRequest, inGroup),
+    ...hideItems(pullRequest),
     {
       id: 'exclude-repository',
       label: t('table.exclude_repository'),
@@ -482,8 +522,12 @@ function rowMenu(pullRequest: PullRequest, inGroup = false): NeDropdownItem[] {
 
 // formatting
 
-const dateFormat = computed(() => new Intl.DateTimeFormat(navigator.language, { dateStyle: 'medium' }))
-const timeFormat = computed(() => new Intl.DateTimeFormat(navigator.language, { timeStyle: 'short' }))
+const dateFormat = computed(
+  () => new Intl.DateTimeFormat(navigator.language, { dateStyle: 'medium' }),
+)
+const timeFormat = computed(
+  () => new Intl.DateTimeFormat(navigator.language, { timeStyle: 'short' }),
+)
 
 function formatDate(iso: string): string {
   return dateFormat.value.format(new Date(iso))
@@ -521,7 +565,9 @@ const incompleteDescription = computed(() =>
     : t('states.incomplete_partial'),
 )
 
-watch(locale, (value) => document.documentElement.setAttribute('lang', value), { immediate: true })
+watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
+  immediate: true,
+})
 </script>
 
 <template>
@@ -530,7 +576,9 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
     <div class="mb-8 flex flex-wrap items-start justify-between gap-4">
       <div>
         <NeHeading tag="h1" class="mb-2">{{ t('page.title') }}</NeHeading>
-        <p class="text-tertiary-neutral max-w-2xl">{{ t('page.description') }}</p>
+        <p class="text-tertiary-neutral max-w-2xl">
+          {{ t('page.description') }}
+        </p>
       </div>
       <div class="flex flex-wrap items-center gap-3">
         <!-- custom markup: a badge that opens the settings, no component does both -->
@@ -613,13 +661,18 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
         {{
           t(
             'toolbar.summary',
-            { shown: filteredPullRequests.length, total: visiblePullRequests.length },
+            {
+              shown: filteredPullRequests.length,
+              total: visiblePullRequests.length,
+            },
             visiblePullRequests.length,
           )
         }}<template v-if="hiddenCount">
-          · {{ t('toolbar.hidden_by_settings', { count: hiddenCount }) }}</template
+          ·
+          {{ t('toolbar.hidden_by_settings', { count: hiddenCount }) }}</template
         ><template v-if="hiddenByYouCount">
-          · {{ t('toolbar.hidden_by_you', { count: hiddenByYouCount }) }}</template
+          ·
+          {{ t('toolbar.hidden_by_you', { count: hiddenByYouCount }) }}</template
         >
       </p>
 
@@ -665,6 +718,7 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
           v-model:sort-descending="sortDescending"
           :label="t('toolbar.sort')"
           :options="sortOptions"
+          align-to-right
           :open-menu-aria-label="t('common.open_menu')"
           :sort-by-label="t('toolbar.sort_by')"
           :sort-direction-label="t('toolbar.sort_direction')"
@@ -747,7 +801,9 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
             <NeTableRow v-for="pullRequest in pagePullRequests" :key="pullRequest.url">
               <NeTableCell :data-label="t('table.opened')">
                 <div>
-                  <div class="whitespace-nowrap">{{ formatDate(pullRequest.createdAt) }}</div>
+                  <div class="whitespace-nowrap">
+                    {{ formatDate(pullRequest.createdAt) }}
+                  </div>
                   <div class="text-tertiary-neutral whitespace-nowrap">
                     {{ formatAge(pullRequest.createdAt) }}
                   </div>
@@ -784,9 +840,19 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                 </div>
               </NeTableCell>
               <NeTableCell :data-label="t('table.actions')">
-                <div class="flex lg:justify-end">
-                  <ActionsMenu
+                <div class="flex items-center gap-2 lg:justify-end">
+                  <NeButton v-if="auth" kind="tertiary" @click="mergeFrom(pullRequest)">
+                    <template #prefix>
+                      <FontAwesomeIcon :icon="faCodeMerge" class="size-4" aria-hidden="true" />
+                    </template>
+                    {{ t('table.merge')
+                    }}<span class="sr-only"
+                      >&nbsp;{{ pullRequest.repository }}#{{ pullRequest.number }}</span
+                    >
+                  </NeButton>
+                  <NeDropdown
                     :items="rowMenu(pullRequest)"
+                    align-to-right
                     :open-menu-aria-label="t('common.open_menu')"
                   />
                 </div>
@@ -866,13 +932,21 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                       v-if="repositoryCount(group) !== group.pullRequests.length"
                       class="text-tertiary-neutral"
                     >
-                      {{ t('table.repositories_count', { count: repositoryCount(group) }, repositoryCount(group)) }}
+                      {{
+                        t(
+                          'table.repositories_count',
+                          { count: repositoryCount(group) },
+                          repositoryCount(group),
+                        )
+                      }}
                     </div>
                   </div>
                 </NeTableCell>
                 <NeTableCell :data-label="t('table.opened')">
                   <div>
-                    <div class="whitespace-nowrap">{{ formatDate(group.createdAt) }}</div>
+                    <div class="whitespace-nowrap">
+                      {{ formatDate(group.createdAt) }}
+                    </div>
                     <div class="text-tertiary-neutral whitespace-nowrap">
                       {{ formatAge(group.createdAt) }}
                     </div>
@@ -880,14 +954,15 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                 </NeTableCell>
                 <NeTableCell :data-label="t('table.actions')">
                   <div class="flex items-center gap-2 lg:justify-end">
-                    <NeButton v-if="auth" kind="tertiary" size="sm" @click="openMerge(group)">
+                    <NeButton v-if="auth" kind="tertiary" @click="openMerge(group)">
                       <template #prefix>
-                        <FontAwesomeIcon :icon="faCodeMerge" aria-hidden="true" />
+                        <FontAwesomeIcon :icon="faCodeMerge" class="size-4" aria-hidden="true" />
                       </template>
                       {{ t('table.merge') }}<span class="sr-only">&nbsp;{{ group.update }}</span>
                     </NeButton>
-                    <ActionsMenu
+                    <NeDropdown
                       :items="groupMenu(group)"
+                      align-to-right
                       :open-menu-aria-label="t('common.open_menu')"
                     />
                   </div>
@@ -930,7 +1005,9 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                   <NeTableCell />
                   <NeTableCell :data-label="t('table.opened')">
                     <div>
-                      <div class="whitespace-nowrap">{{ formatDate(pullRequest.createdAt) }}</div>
+                      <div class="whitespace-nowrap">
+                        {{ formatDate(pullRequest.createdAt) }}
+                      </div>
                       <div class="text-tertiary-neutral whitespace-nowrap">
                         {{ formatAge(pullRequest.createdAt) }}
                       </div>
@@ -938,8 +1015,9 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                   </NeTableCell>
                   <NeTableCell :data-label="t('table.actions')">
                     <div class="flex lg:justify-end">
-                      <ActionsMenu
-                        :items="rowMenu(pullRequest, true)"
+                      <NeDropdown
+                        :items="rowMenu(pullRequest)"
+                        align-to-right
                         :open-menu-aria-label="t('common.open_menu')"
                       />
                     </div>
@@ -978,11 +1056,13 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
       @close="isShownSettings = false"
       @save="saveFromDrawer"
     />
+    <ToastArea />
     <MergeDrawer
       v-if="auth"
       :is-shown="isShownMerge"
       :update="mergeGroup?.update ?? ''"
       :pull-requests="mergeGroup?.pullRequests ?? []"
+      :pull-request="mergeOrigin"
       :token="auth.token"
       :viewer="auth.login"
       @close="isShownMerge = false"
