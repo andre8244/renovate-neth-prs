@@ -12,6 +12,7 @@ import {
   faCodePullRequest,
   faGear,
   faMagnifyingGlass,
+  faTriangleExclamation,
 } from '@fortawesome/free-solid-svg-icons'
 import {
   NeBadgeV2,
@@ -62,6 +63,17 @@ import {
   settingsFromHash,
   type Settings,
 } from '@/lib/settings'
+import {
+  hiddenReason,
+  hidePullRequest,
+  hideUpdate,
+  loadHidden,
+  pruneHidden,
+  saveHidden,
+  unhidePullRequest,
+  unhideUpdate,
+  updateKey,
+} from '@/lib/hidden'
 import { auth } from '@/lib/auth'
 
 const { t, locale } = useI18n()
@@ -111,7 +123,7 @@ function discardShared() {
   clearHash()
 }
 
-function hideRepository(repository: string) {
+function excludeRepository(repository: string) {
   const values = settings.value
   const updated = { ...values, excludedRepositories: [...values.excludedRepositories, repository] }
   if (sharedSettings.value) {
@@ -160,6 +172,35 @@ const hiddenCount = computed(
   () => loadedPullRequests.value.length - visiblePullRequests.value.length,
 )
 
+// pull requests and updates hidden by the user, in the browser
+
+const hidden = ref(loadHidden())
+watch(hidden, saveHidden)
+
+// a complete load tells which entries can no longer match
+watch(data, (value) => {
+  if (value && !value.incomplete) {
+    hidden.value = pruneHidden(hidden.value, value.pullRequests, new Date())
+  }
+})
+
+function reasonOf(pullRequest: PullRequest) {
+  return hiddenReason(pullRequest, hidden.value)
+}
+
+function isHiddenUpdate(group: UpdateGroup): boolean {
+  return hidden.value.updates.some((entry) => entry.key === group.key)
+}
+
+// shown only with Show hidden: the update is hidden, or each of its pull requests
+function isHiddenGroup(group: UpdateGroup): boolean {
+  return isHiddenUpdate(group) || group.pullRequests.every((pullRequest) => reasonOf(pullRequest))
+}
+
+const hiddenByYouCount = computed(
+  () => visiblePullRequests.value.filter((pullRequest) => reasonOf(pullRequest)).length,
+)
+
 // view: filters and sorting, kept in the browser for the next visit
 
 type View = {
@@ -168,6 +209,7 @@ type View = {
   groupSortKey: GroupSortKey
   sortDescending: boolean
   pageSize: number
+  showHidden: boolean
 }
 
 const VIEW_KEY = 'renovate-neth-prs:view:v1'
@@ -177,22 +219,31 @@ const sortKey = ref<SortKey>(savedView.sortKey ?? 'createdAt')
 const groupSortKey = ref<GroupSortKey>(savedView.groupSortKey ?? 'createdAt')
 const sortDescending = ref(savedView.sortDescending ?? false)
 const pageSize = ref(savedView.pageSize ?? 25)
+const showHidden = ref(savedView.showHidden ?? false)
 
-watch([grouped, sortKey, groupSortKey, sortDescending, pageSize], () => {
+watch([grouped, sortKey, groupSortKey, sortDescending, pageSize, showHidden], () => {
   saveToStorage(VIEW_KEY, {
     grouped: grouped.value,
     sortKey: sortKey.value,
     groupSortKey: groupSortKey.value,
     sortDescending: sortDescending.value,
     pageSize: pageSize.value,
+    showHidden: showHidden.value,
   } satisfies View)
 })
+
+// the pull requests the table can show: without the hidden ones, unless asked
+const shownPullRequests = computed(() =>
+  showHidden.value
+    ? visiblePullRequests.value
+    : visiblePullRequests.value.filter((pullRequest) => !reasonOf(pullRequest)),
+)
 
 const textFilter = ref('')
 const repositoryFilter = ref<NeDropdownFilterV2Option[]>([])
 
 const repositoryOptions = computed<NeDropdownFilterV2Option[]>(() =>
-  [...new Set(visiblePullRequests.value.map((pullRequest) => pullRequest.repository))]
+  [...new Set(shownPullRequests.value.map((pullRequest) => pullRequest.repository))]
     .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
     .map((repository) => ({ id: repository, label: repository })),
 )
@@ -206,7 +257,7 @@ function resetFilters() {
 
 const filteredPullRequests = computed(() => {
   const repositories = new Set(repositoryFilter.value.map((option) => option.id))
-  return visiblePullRequests.value.filter(
+  return shownPullRequests.value.filter(
     (pullRequest) =>
       (!repositories.size || repositories.has(pullRequest.repository)) &&
       matchesText(pullRequest, textFilter.value),
@@ -272,7 +323,7 @@ const pageGroups = computed(() =>
 )
 
 // a search, a filter, a sort or a new size brings the table back to its first page
-watch([textFilter, repositoryFilter, grouped, activeSortKey, sortDescending, pageSize], () => {
+watch([textFilter, repositoryFilter, grouped, activeSortKey, sortDescending, pageSize, showHidden], () => {
   currentPage.value = 1
 })
 watch(rowCount, (count) => {
@@ -326,9 +377,67 @@ function onMerged(urls: string[]) {
   void refresh()
 }
 
-function rowMenu(pullRequest: PullRequest): NeDropdownItem[] {
+function hideItems(pullRequest: PullRequest, inGroup: boolean): NeDropdownItem[] {
+  const reason = reasonOf(pullRequest)
+  const key = updateKey(pullRequest.title)
+  if (reason === 'pullRequest') {
+    return [
+      {
+        id: 'unhide-pull-request',
+        label: t('table.unhide_pull_request'),
+        action: () => (hidden.value = unhidePullRequest(hidden.value, pullRequest)),
+      },
+    ]
+  }
+  if (reason === 'update') {
+    return [
+      {
+        id: 'unhide-update',
+        label: t('table.unhide_update'),
+        action: () => (hidden.value = unhideUpdate(hidden.value, key)),
+      },
+    ]
+  }
   return [
-    ...(auth.value
+    {
+      id: 'hide-pull-request',
+      label: t('table.hide_pull_request'),
+      action: () => (hidden.value = hidePullRequest(hidden.value, pullRequest, new Date())),
+    },
+    // in the grouped table, the menu of the update hides it
+    ...(inGroup
+      ? []
+      : [
+          {
+            id: 'hide-update',
+            label: t('table.hide_update'),
+            action: () => (hidden.value = hideUpdate(hidden.value, key, new Date())),
+          },
+        ]),
+  ]
+}
+
+function groupMenu(group: UpdateGroup): NeDropdownItem[] {
+  return isHiddenUpdate(group)
+    ? [
+        {
+          id: 'unhide-update',
+          label: t('table.unhide_update'),
+          action: () => (hidden.value = unhideUpdate(hidden.value, group.key)),
+        },
+      ]
+    : [
+        {
+          id: 'hide-update',
+          label: t('table.hide_update'),
+          action: () => (hidden.value = hideUpdate(hidden.value, group.key, new Date())),
+        },
+      ]
+}
+
+function rowMenu(pullRequest: PullRequest, inGroup = false): NeDropdownItem[] {
+  return [
+    ...(auth.value && !inGroup
       ? [
           {
             id: 'merge-similar',
@@ -337,10 +446,11 @@ function rowMenu(pullRequest: PullRequest): NeDropdownItem[] {
           },
         ]
       : []),
+    ...hideItems(pullRequest, inGroup),
     {
-      id: 'hide-repository',
-      label: t('table.hide_repository'),
-      action: () => hideRepository(pullRequest.repository),
+      id: 'exclude-repository',
+      label: t('table.exclude_repository'),
+      action: () => excludeRepository(pullRequest.repository),
     },
   ]
 }
@@ -409,7 +519,8 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
             {{ t('page.token_of', { login: auth.login })
             }}<span class="sr-only">, {{ t('page.edit_token') }}</span>
           </NeBadgeV2>
-          <NeBadgeV2 v-else kind="gray">
+          <NeBadgeV2 v-else kind="amber">
+            <FontAwesomeIcon :icon="faTriangleExclamation" aria-hidden="true" />
             {{ t('page.no_token') }}<span class="sr-only">, {{ t('page.add_token') }}</span>
           </NeBadgeV2>
         </button>
@@ -473,6 +584,20 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
         class="mb-6"
       />
 
+      <p v-if="data" class="text-tertiary-neutral mb-4">
+        {{
+          t(
+            'toolbar.summary',
+            { shown: filteredPullRequests.length, total: shownPullRequests.length },
+            shownPullRequests.length,
+          )
+        }}<template v-if="hiddenCount">
+          · {{ t('toolbar.hidden_by_settings', { count: hiddenCount }) }}</template
+        ><template v-if="hiddenByYouCount && !showHidden">
+          · {{ t('toolbar.hidden_by_you', { count: hiddenByYouCount }) }}</template
+        >
+      </p>
+
       <!-- toolbar -->
       <div class="mb-6 flex flex-wrap items-center gap-4">
         <NeTextInput
@@ -508,20 +633,9 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
           :descending-label="t('toolbar.descending')"
         />
         <NeToggle v-model="grouped" :label="t('toolbar.group_by_update')" />
+        <NeToggle v-model="showHidden" :label="t('toolbar.show_hidden')" />
         <NeButton kind="tertiary" @click="resetFilters">{{ t('toolbar.reset_filters') }}</NeButton>
       </div>
-
-      <p v-if="data" class="text-tertiary-neutral mb-4">
-        {{
-          t(
-            'toolbar.summary',
-            { shown: filteredPullRequests.length, total: visiblePullRequests.length },
-            visiblePullRequests.length,
-          )
-        }}<template v-if="hiddenCount">
-          · {{ t('toolbar.hidden_by_settings', { count: hiddenCount }) }}</template
-        >
-      </p>
 
       <!-- empty states, only after a load that succeeded -->
       <NeEmptyState
@@ -551,6 +665,17 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
       >
         <NeButton kind="tertiary" size="lg" @click="openSettings()">
           {{ t('states.edit_settings') }}
+        </NeButton>
+      </NeEmptyState>
+      <NeEmptyState
+        v-else-if="data && !shownPullRequests.length"
+        :icon="faMagnifyingGlass"
+        :title="t('states.no_pull_requests_found')"
+        :description="t('states.all_hidden_by_you')"
+        class="bg-white dark:bg-gray-950"
+      >
+        <NeButton kind="tertiary" size="lg" @click="showHidden = true">
+          {{ t('toolbar.show_hidden') }}
         </NeButton>
       </NeEmptyState>
 
@@ -599,7 +724,7 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                     :href="pullRequest.url"
                     target="_blank"
                     rel="noopener noreferrer"
-                    class="text-primary-700 dark:text-primary-500 focus-visible:ring-primary-500 dark:focus-visible:ring-primary-300 rounded-sm font-medium hover:underline focus:outline-hidden focus-visible:ring-2"
+                    class="text-primary-700 dark:text-primary-500 focus-visible:ring-primary-500 dark:focus-visible:ring-primary-300 rounded-sm font-medium wrap-anywhere hover:underline focus:outline-hidden focus-visible:ring-2"
                   >
                     {{ pullRequest.title }}
                     <span class="text-tertiary-neutral font-normal whitespace-nowrap">
@@ -614,6 +739,9 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                   </a>
                   <NeBadgeV2 v-if="pullRequest.draft" size="xs" kind="gray" class="ml-2">
                     {{ t('table.draft') }}
+                  </NeBadgeV2>
+                  <NeBadgeV2 v-if="reasonOf(pullRequest)" size="xs" kind="gray" class="ml-2">
+                    {{ t('table.hidden') }}
                   </NeBadgeV2>
                 </div>
               </NeTableCell>
@@ -650,7 +778,7 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
           v-else
           :aria-label="t('table.pull_requests')"
           :loading="isFirstLoad"
-          :skeleton-columns="auth ? 4 : 3"
+          :skeleton-columns="4"
           :skeleton-rows="8"
           :sort-key="groupSortKey"
           :sort-descending="sortDescending"
@@ -666,7 +794,7 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
             <NeTableHeadCell sortable column-key="createdAt" @sort="onSort">
               {{ t('table.opened') }}
             </NeTableHeadCell>
-            <NeTableHeadCell v-if="auth">
+            <NeTableHeadCell>
               <span class="sr-only">{{ t('table.actions') }}</span>
             </NeTableHeadCell>
           </NeTableHead>
@@ -674,19 +802,24 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
             <template v-for="group in pageGroups" :key="group.key">
               <NeTableRow>
                 <NeTableCell :data-label="t('table.update')">
-                  <button
-                    type="button"
-                    class="focus-visible:ring-primary-500 dark:focus-visible:ring-primary-300 flex items-start gap-2 justify-self-start rounded-sm text-left font-medium hover:underline focus:outline-hidden focus-visible:ring-2"
-                    :aria-expanded="expandedGroups.has(group.key)"
-                    @click="toggleGroup(group)"
-                  >
-                    <FontAwesomeIcon
-                      :icon="expandedGroups.has(group.key) ? faChevronUp : faChevronDown"
-                      class="mt-1 size-3 shrink-0"
-                      aria-hidden="true"
-                    />
-                    {{ group.update }}
-                  </button>
+                  <div>
+                    <button
+                      type="button"
+                      class="focus-visible:ring-primary-500 dark:focus-visible:ring-primary-300 flex min-w-0 items-start gap-2 justify-self-start rounded-sm text-left font-medium wrap-anywhere hover:underline focus:outline-hidden focus-visible:ring-2"
+                      :aria-expanded="expandedGroups.has(group.key)"
+                      @click="toggleGroup(group)"
+                    >
+                      <FontAwesomeIcon
+                        :icon="expandedGroups.has(group.key) ? faChevronUp : faChevronDown"
+                        class="mt-1 size-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      {{ group.update }}
+                    </button>
+                    <NeBadgeV2 v-if="isHiddenGroup(group)" size="xs" kind="gray" class="mt-1 ml-5">
+                      {{ t('table.hidden') }}
+                    </NeBadgeV2>
+                  </div>
                 </NeTableCell>
                 <NeTableCell :data-label="t('table.count')">
                   <div>
@@ -708,14 +841,19 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                     </div>
                   </div>
                 </NeTableCell>
-                <NeTableCell v-if="auth" :data-label="t('table.actions')">
-                  <div class="flex lg:justify-end">
-                    <NeButton kind="tertiary" size="sm" @click="openMerge(group)">
+                <NeTableCell :data-label="t('table.actions')">
+                  <div class="flex items-center gap-2 lg:justify-end">
+                    <NeButton v-if="auth" kind="tertiary" size="sm" @click="openMerge(group)">
                       <template #prefix>
                         <FontAwesomeIcon :icon="faCodeMerge" aria-hidden="true" />
                       </template>
                       {{ t('table.merge') }}<span class="sr-only">&nbsp;{{ group.update }}</span>
                     </NeButton>
+                    <NeDropdown
+                      :items="groupMenu(group)"
+                      align-to-right
+                      :open-menu-aria-label="t('common.open_menu')"
+                    />
                   </div>
                 </NeTableCell>
               </NeTableRow>
@@ -743,6 +881,14 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                       <NeBadgeV2 v-if="pullRequest.draft" size="xs" kind="gray" class="ml-2">
                         {{ t('table.draft') }}
                       </NeBadgeV2>
+                      <NeBadgeV2
+                        v-if="reasonOf(pullRequest) === 'pullRequest'"
+                        size="xs"
+                        kind="gray"
+                        class="ml-2"
+                      >
+                        {{ t('table.hidden') }}
+                      </NeBadgeV2>
                     </div>
                   </NeTableCell>
                   <NeTableCell />
@@ -754,7 +900,15 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                       </div>
                     </div>
                   </NeTableCell>
-                  <NeTableCell v-if="auth" />
+                  <NeTableCell :data-label="t('table.actions')">
+                    <div class="flex lg:justify-end">
+                      <NeDropdown
+                        :items="rowMenu(pullRequest, true)"
+                        align-to-right
+                        :open-menu-aria-label="t('common.open_menu')"
+                      />
+                    </div>
+                  </NeTableCell>
                 </NeTableRow>
               </template>
             </template>

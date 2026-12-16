@@ -36,7 +36,9 @@
     "more_options_hidden": "Continue typing to show more options",
     "filter_options": "Filter options",
     "summary": "{shown} of {total} pull request | {shown} of {total} pull requests",
-    "hidden_by_settings": "{count} hidden by your settings"
+    "hidden_by_settings": "{count} hidden by your settings",
+    "show_hidden": "Show hidden",
+    "hidden_by_you": "{count} hidden by you"
   },
   "table": {
     "pull_requests": "Pull requests",
@@ -49,7 +51,7 @@
     "age": "today | 1 day ago | {count} days ago",
     "draft": "Draft",
     "opens_in_new_tab": "opens in a new tab",
-    "hide_repository": "Hide repository",
+    "exclude_repository": "Exclude repository",
     "repositories_count": "1 repository | {count} repositories",
     "previous_page": "Go to previous page",
     "next_page": "Go to next page",
@@ -57,7 +59,12 @@
     "range_of_total": "of",
     "page_size": "Show",
     "merge": "Merge",
-    "merge_similar": "Merge similar"
+    "merge_similar": "Merge similar",
+    "hidden": "Hidden",
+    "hide_pull_request": "Hide pull request",
+    "unhide_pull_request": "Unhide pull request",
+    "hide_update": "Hide update",
+    "unhide_update": "Unhide update"
   },
   "states": {
     "cannot_retrieve": "Cannot retrieve pull requests",
@@ -74,7 +81,8 @@
     "all_hidden": "Your settings hide every open pull request.",
     "edit_settings": "Edit settings",
     "rate_limit_token": "GitHub limits the searches of each account. The page tries again at {time}.",
-    "token_refused": "GitHub refuses your token: it may have expired or been revoked. Enter a new token in the settings."
+    "token_refused": "GitHub refuses your token: it may have expired or been revoked. Enter a new token in the settings.",
+    "all_hidden_by_you": "You hid every pull request that your settings show."
   },
   "settings": {
     "title": "Settings",

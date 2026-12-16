@@ -12,6 +12,9 @@ https://andre8244.github.io/renovate-neth-prs/
 - Hides the repositories and the title words of your settings. Settings stay in your browser
   (`localStorage`); **Settings › Copy link** shares them with a colleague, who can save them.
 - Groups the pull requests of the same update, such as one dependency bumped in every module.
+- Hides single pull requests, or every pull request of an update, from the menu of a row:
+  they show again when Renovate moves them to a new version. **Show hidden** lists them, to
+  unhide them. Hidden pull requests stay in your browser, never in shared links.
 - Refreshes every 15 minutes while the page is visible, and keeps the last result for the next
   visit.
 
@@ -42,7 +45,7 @@ following the [Nebula Design System](https://nethesis.github.io/nebula-design-sy
 ```sh
 npm ci
 npm run dev       # http://localhost:5173
-npm test          # unit tests of filters, grouping, settings and merge states
+npm test          # unit tests of filters, grouping, settings, hiding and merge states
 npm run build     # type-check and build to dist/
 ```
 
