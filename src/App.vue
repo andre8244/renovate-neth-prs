@@ -1,0 +1,689 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import {
+  faArrowsRotate,
+  faArrowUpRightFromSquare,
+  faChevronDown,
+  faChevronUp,
+  faCodePullRequest,
+  faGear,
+  faMagnifyingGlass,
+} from '@fortawesome/free-solid-svg-icons'
+import {
+  NeBadgeV2,
+  NeButton,
+  NeDropdown,
+  NeDropdownFilterV2,
+  NeEmptyState,
+  NeHeading,
+  NeInlineNotification,
+  NePaginator,
+  NeSortDropdown,
+  NeTable,
+  NeTableBody,
+  NeTableCell,
+  NeTableHead,
+  NeTableHeadCell,
+  NeTableRow,
+  NeTextInput,
+  NeToggle,
+  getJsonFromStorage,
+  saveToStorage,
+  type NeDropdownFilterV2Option,
+  type NeDropdownItem,
+  type SortEvent,
+} from '@nethesis/vue-components'
+import SettingsDrawer from '@/components/SettingsDrawer.vue'
+import UpdatingTableContainer from '@/components/UpdatingTableContainer.vue'
+import { usePullRequests } from '@/composables/usePullRequests'
+import {
+  ageInDays,
+  compareGroups,
+  comparePullRequests,
+  groupByUpdate,
+  isExcluded,
+  matchesText,
+  type GroupSortKey,
+  type PullRequest,
+  type SortKey,
+  type UpdateGroup,
+} from '@/lib/pullRequests'
+import {
+  SETTINGS_HASH_PREFIX,
+  loadSettings,
+  saveSettings,
+  searchQuery,
+  settingsFromHash,
+  type Settings,
+} from '@/lib/settings'
+
+const { t, locale } = useI18n()
+
+// settings: the saved ones, or the ones of a shared link until they are saved or discarded
+
+const savedSettings = ref<Settings>(loadSettings())
+const sharedSettings = ref<Settings | null>(settingsFromHash(window.location.hash))
+const settings = computed(() => sharedSettings.value ?? savedSettings.value)
+const isShownSettings = ref(false)
+
+function clearHash() {
+  if (window.location.hash.startsWith(SETTINGS_HASH_PREFIX)) {
+    history.replaceState(null, '', window.location.pathname + window.location.search)
+  }
+}
+
+function storeSettings(values: Settings) {
+  savedSettings.value = values
+  sharedSettings.value = null
+  saveSettings(values)
+  clearHash()
+}
+
+function saveFromDrawer(values: Settings) {
+  storeSettings(values)
+  isShownSettings.value = false
+}
+
+// a settings link pasted in the address bar of the open page
+window.addEventListener('hashchange', () => {
+  const fromHash = settingsFromHash(window.location.hash)
+  if (fromHash) {
+    sharedSettings.value = fromHash
+  }
+})
+
+function discardShared() {
+  sharedSettings.value = null
+  clearHash()
+}
+
+function hideRepository(repository: string) {
+  const values = settings.value
+  const updated = { ...values, excludedRepositories: [...values.excludedRepositories, repository] }
+  if (sharedSettings.value) {
+    sharedSettings.value = updated
+  } else {
+    storeSettings(updated)
+  }
+}
+
+// data
+
+const query = computed(() => searchQuery(settings.value))
+const { data, loading, error, refresh } = usePullRequests(
+  query,
+  () => settings.value.refreshMinutes,
+)
+
+const isFirstLoad = computed(() => !data.value && !error.value)
+const now = computed(() => (data.value ? new Date(data.value.fetchedAt) : new Date()))
+
+const visiblePullRequests = computed(() =>
+  (data.value?.pullRequests ?? []).filter(
+    (pullRequest) =>
+      !isExcluded(pullRequest, {
+        repositories: settings.value.excludedRepositories,
+        words: settings.value.excludedWords,
+      }),
+  ),
+)
+const hiddenCount = computed(
+  () => (data.value?.pullRequests.length ?? 0) - visiblePullRequests.value.length,
+)
+
+// view: filters and sorting, kept in the browser for the next visit
+
+type View = {
+  grouped: boolean
+  sortKey: SortKey
+  groupSortKey: GroupSortKey
+  sortDescending: boolean
+  pageSize: number
+}
+
+const VIEW_KEY = 'renovate-neth-prs:view:v1'
+const savedView = (getJsonFromStorage(VIEW_KEY) ?? {}) as Partial<View>
+const grouped = ref(savedView.grouped ?? false)
+const sortKey = ref<SortKey>(savedView.sortKey ?? 'createdAt')
+const groupSortKey = ref<GroupSortKey>(savedView.groupSortKey ?? 'createdAt')
+const sortDescending = ref(savedView.sortDescending ?? false)
+const pageSize = ref(savedView.pageSize ?? 25)
+
+watch([grouped, sortKey, groupSortKey, sortDescending, pageSize], () => {
+  saveToStorage(VIEW_KEY, {
+    grouped: grouped.value,
+    sortKey: sortKey.value,
+    groupSortKey: groupSortKey.value,
+    sortDescending: sortDescending.value,
+    pageSize: pageSize.value,
+  } satisfies View)
+})
+
+const textFilter = ref('')
+const repositoryFilter = ref<NeDropdownFilterV2Option[]>([])
+
+const repositoryOptions = computed<NeDropdownFilterV2Option[]>(() =>
+  [...new Set(visiblePullRequests.value.map((pullRequest) => pullRequest.repository))]
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    .map((repository) => ({ id: repository, label: repository })),
+)
+
+const hasFilters = computed(() => textFilter.value.trim() !== '' || repositoryFilter.value.length > 0)
+
+function resetFilters() {
+  textFilter.value = ''
+  repositoryFilter.value = []
+}
+
+const filteredPullRequests = computed(() => {
+  const repositories = new Set(repositoryFilter.value.map((option) => option.id))
+  return visiblePullRequests.value.filter(
+    (pullRequest) =>
+      (!repositories.size || repositories.has(pullRequest.repository)) &&
+      matchesText(pullRequest, textFilter.value),
+  )
+})
+
+const direction = computed(() => (sortDescending.value ? -1 : 1))
+
+const sortedPullRequests = computed(() =>
+  [...filteredPullRequests.value].sort(
+    (a, b) => direction.value * comparePullRequests(a, b, sortKey.value),
+  ),
+)
+
+const sortedGroups = computed(() =>
+  groupByUpdate(filteredPullRequests.value).sort(
+    (a, b) => direction.value * compareGroups(a, b, groupSortKey.value),
+  ),
+)
+
+const activeSortKey = computed({
+  get: () => (grouped.value ? groupSortKey.value : sortKey.value),
+  set: (key: string) => {
+    if (grouped.value) {
+      groupSortKey.value = key as GroupSortKey
+    } else {
+      sortKey.value = key as SortKey
+    }
+  },
+})
+
+const sortOptions = computed(() =>
+  grouped.value
+    ? [
+        { id: 'createdAt', label: t('table.opened') },
+        { id: 'title', label: t('table.update') },
+        { id: 'count', label: t('table.count') },
+      ]
+    : [
+        { id: 'createdAt', label: t('table.opened') },
+        { id: 'repository', label: t('table.repository') },
+        { id: 'title', label: t('table.pull_request') },
+      ],
+)
+
+function onSort(payload: SortEvent) {
+  activeSortKey.value = payload.key
+  sortDescending.value = payload.descending
+}
+
+// pagination: of the pull requests, or of the groups
+
+const currentPage = ref(1)
+const rowCount = computed(() =>
+  grouped.value ? sortedGroups.value.length : sortedPullRequests.value.length,
+)
+const pageStart = computed(() => (currentPage.value - 1) * pageSize.value)
+const pagePullRequests = computed(() =>
+  sortedPullRequests.value.slice(pageStart.value, pageStart.value + pageSize.value),
+)
+const pageGroups = computed(() =>
+  sortedGroups.value.slice(pageStart.value, pageStart.value + pageSize.value),
+)
+
+// a search, a filter, a sort or a new size brings the table back to its first page
+watch([textFilter, repositoryFilter, grouped, activeSortKey, sortDescending, pageSize], () => {
+  currentPage.value = 1
+})
+watch(rowCount, (count) => {
+  const lastPage = Math.max(1, Math.ceil(count / pageSize.value))
+  if (currentPage.value > lastPage) {
+    currentPage.value = lastPage
+  }
+})
+
+const expandedGroups = ref(new Set<string>())
+
+function toggleGroup(group: UpdateGroup) {
+  const expanded = new Set(expandedGroups.value)
+  if (expanded.has(group.key)) {
+    expanded.delete(group.key)
+  } else {
+    expanded.add(group.key)
+  }
+  expandedGroups.value = expanded
+}
+
+function repositoryCount(group: UpdateGroup): number {
+  return new Set(group.pullRequests.map((pullRequest) => pullRequest.repository)).size
+}
+
+function rowMenu(pullRequest: PullRequest): NeDropdownItem[] {
+  return [
+    {
+      id: 'hide-repository',
+      label: t('table.hide_repository'),
+      action: () => hideRepository(pullRequest.repository),
+    },
+  ]
+}
+
+// formatting
+
+const dateFormat = computed(() => new Intl.DateTimeFormat(navigator.language, { dateStyle: 'medium' }))
+const timeFormat = computed(() => new Intl.DateTimeFormat(navigator.language, { timeStyle: 'short' }))
+
+function formatDate(iso: string): string {
+  return dateFormat.value.format(new Date(iso))
+}
+
+function formatAge(iso: string): string {
+  const days = ageInDays(iso, now.value)
+  return t('table.age', { count: days }, days)
+}
+
+const lastUpdated = computed(() =>
+  data.value ? timeFormat.value.format(new Date(data.value.fetchedAt)) : '',
+)
+
+const errorDescription = computed(() => {
+  if (!error.value) {
+    return ''
+  }
+  if (error.value.kind === 'rateLimit') {
+    return t('states.rate_limit', { time: timeFormat.value.format(error.value.resetAt) })
+  }
+  if (error.value.kind === 'network') {
+    return t('states.network_error')
+  }
+  return t('states.something_went_wrong')
+})
+
+const incompleteDescription = computed(() =>
+  data.value && data.value.totalCount > 1000
+    ? t('states.incomplete_too_many')
+    : t('states.incomplete_partial'),
+)
+
+watch(locale, (value) => document.documentElement.setAttribute('lang', value), { immediate: true })
+</script>
+
+<template>
+  <main class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    <!-- page header -->
+    <div class="mb-8 flex flex-wrap items-start justify-between gap-4">
+      <div>
+        <NeHeading tag="h1" class="mb-2">{{ t('page.title') }}</NeHeading>
+        <p class="text-tertiary-neutral max-w-2xl">{{ t('page.description') }}</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <span v-if="lastUpdated" class="text-tertiary-neutral">
+          {{ t('page.last_updated', { time: lastUpdated }) }}
+        </span>
+        <NeButton kind="tertiary" :loading="loading" :disabled="loading" @click="refresh">
+          <template #prefix>
+            <FontAwesomeIcon :icon="faArrowsRotate" aria-hidden="true" />
+          </template>
+          {{ t('page.refresh') }}
+        </NeButton>
+        <NeButton kind="secondary" @click="isShownSettings = true">
+          <template #prefix>
+            <FontAwesomeIcon :icon="faGear" aria-hidden="true" />
+          </template>
+          {{ t('page.settings') }}
+        </NeButton>
+      </div>
+    </div>
+
+    <!-- settings of a shared link, not saved yet -->
+    <NeInlineNotification
+      v-if="sharedSettings"
+      kind="info"
+      :title="t('settings.shared_title')"
+      :description="t('settings.shared_description')"
+      :primary-button-label="t('settings.save_settings')"
+      :secondary-button-label="t('settings.discard')"
+      class="mb-6"
+      @primary-click="storeSettings(sharedSettings)"
+      @secondary-click="discardShared"
+    />
+
+    <!-- the first load failed: nothing to show -->
+    <NeInlineNotification
+      v-if="error && !data"
+      kind="error"
+      :title="t('states.cannot_retrieve')"
+      :description="errorDescription"
+    />
+
+    <template v-else>
+      <!-- a refresh failed: the data stays, with the error above it -->
+      <NeInlineNotification
+        v-if="error"
+        kind="error"
+        :title="t('states.cannot_retrieve')"
+        :description="errorDescription"
+        class="mb-6"
+      />
+      <NeInlineNotification
+        v-if="data?.incomplete"
+        kind="warning"
+        :title="t('states.incomplete')"
+        :description="incompleteDescription"
+        class="mb-6"
+      />
+
+      <!-- toolbar -->
+      <div class="mb-6 flex flex-wrap items-center gap-4">
+        <NeTextInput
+          v-model="textFilter"
+          is-search
+          :placeholder="t('toolbar.filter_pull_requests')"
+          :aria-label="t('toolbar.filter_pull_requests')"
+          :clear-search-label="t('common.clear_search')"
+          class="max-w-48 sm:max-w-sm"
+        />
+        <NeDropdownFilterV2
+          v-model="repositoryFilter"
+          kind="checkbox"
+          :label="t('toolbar.repository')"
+          :options="repositoryOptions"
+          show-options-filter
+          :clear-filter-label="t('toolbar.clear_selection')"
+          :open-menu-aria-label="t('toolbar.open_filter')"
+          :no-options-label="t('toolbar.no_options')"
+          :more-options-hidden-label="t('toolbar.more_options_hidden')"
+          :clear-search-label="t('common.clear_search')"
+          :options-filter-placeholder="t('toolbar.filter_options')"
+        />
+        <NeSortDropdown
+          v-model:sort-key="activeSortKey"
+          v-model:sort-descending="sortDescending"
+          :label="t('toolbar.sort')"
+          :options="sortOptions"
+          :open-menu-aria-label="t('common.open_menu')"
+          :sort-by-label="t('toolbar.sort_by')"
+          :sort-direction-label="t('toolbar.sort_direction')"
+          :ascending-label="t('toolbar.ascending')"
+          :descending-label="t('toolbar.descending')"
+        />
+        <NeToggle v-model="grouped" :label="t('toolbar.group_by_update')" />
+        <NeButton kind="tertiary" @click="resetFilters">{{ t('toolbar.reset_filters') }}</NeButton>
+      </div>
+
+      <p v-if="data" class="text-tertiary-neutral mb-4">
+        {{
+          t(
+            'toolbar.summary',
+            { shown: filteredPullRequests.length, total: visiblePullRequests.length },
+            visiblePullRequests.length,
+          )
+        }}<template v-if="hiddenCount">
+          · {{ t('toolbar.hidden_by_settings', { count: hiddenCount }) }}</template
+        >
+      </p>
+
+      <!-- empty states, only after a load that succeeded -->
+      <NeEmptyState
+        v-if="data && !data.pullRequests.length"
+        :icon="faCodePullRequest"
+        :title="t('states.no_open_pull_requests')"
+        :description="t('states.no_open_pull_requests_description')"
+        class="bg-white dark:bg-gray-950"
+      />
+      <NeEmptyState
+        v-else-if="data && !filteredPullRequests.length && hasFilters"
+        :icon="faMagnifyingGlass"
+        :title="t('states.no_pull_requests_found')"
+        :description="t('states.try_changing_filters')"
+        class="bg-white dark:bg-gray-950"
+      >
+        <NeButton kind="tertiary" size="lg" @click="resetFilters">
+          {{ t('toolbar.reset_filters') }}
+        </NeButton>
+      </NeEmptyState>
+      <NeEmptyState
+        v-else-if="data && !visiblePullRequests.length"
+        :icon="faMagnifyingGlass"
+        :title="t('states.no_pull_requests_found')"
+        :description="t('states.all_hidden')"
+        class="bg-white dark:bg-gray-950"
+      >
+        <NeButton kind="tertiary" size="lg" @click="isShownSettings = true">
+          {{ t('states.edit_settings') }}
+        </NeButton>
+      </NeEmptyState>
+
+      <UpdatingTableContainer v-else :updating="loading && !!data">
+        <!-- one row for each pull request -->
+        <NeTable
+          v-if="!grouped"
+          :aria-label="t('table.pull_requests')"
+          :loading="isFirstLoad"
+          :skeleton-columns="4"
+          :skeleton-rows="8"
+          :sort-key="sortKey"
+          :sort-descending="sortDescending"
+          card-breakpoint="lg"
+        >
+          <NeTableHead>
+            <NeTableHeadCell sortable column-key="createdAt" @sort="onSort">
+              {{ t('table.opened') }}
+            </NeTableHeadCell>
+            <NeTableHeadCell sortable column-key="repository" @sort="onSort">
+              {{ t('table.repository') }}
+            </NeTableHeadCell>
+            <NeTableHeadCell sortable column-key="title" @sort="onSort">
+              {{ t('table.pull_request') }}
+            </NeTableHeadCell>
+            <NeTableHeadCell>
+              <span class="sr-only">{{ t('table.actions') }}</span>
+            </NeTableHeadCell>
+          </NeTableHead>
+          <NeTableBody>
+            <NeTableRow v-for="pullRequest in pagePullRequests" :key="pullRequest.url">
+              <NeTableCell :data-label="t('table.opened')">
+                <div>
+                  <div class="whitespace-nowrap">{{ formatDate(pullRequest.createdAt) }}</div>
+                  <div class="text-tertiary-neutral whitespace-nowrap">
+                    {{ formatAge(pullRequest.createdAt) }}
+                  </div>
+                </div>
+              </NeTableCell>
+              <NeTableCell :data-label="t('table.repository')">
+                {{ pullRequest.repository }}
+              </NeTableCell>
+              <NeTableCell :data-label="t('table.pull_request')">
+                <div>
+                  <a
+                    :href="pullRequest.url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="text-primary-700 dark:text-primary-500 focus-visible:ring-primary-500 dark:focus-visible:ring-primary-300 rounded-sm font-medium hover:underline focus:outline-hidden focus-visible:ring-2"
+                  >
+                    {{ pullRequest.title }}
+                    <span class="text-tertiary-neutral font-normal whitespace-nowrap">
+                      #{{ pullRequest.number }}
+                      <FontAwesomeIcon
+                        :icon="faArrowUpRightFromSquare"
+                        class="ml-0.5 size-3"
+                        aria-hidden="true"
+                      />
+                    </span>
+                    <span class="sr-only">({{ t('table.opens_in_new_tab') }})</span>
+                  </a>
+                  <NeBadgeV2 v-if="pullRequest.draft" size="xs" kind="gray" class="ml-2">
+                    {{ t('table.draft') }}
+                  </NeBadgeV2>
+                </div>
+              </NeTableCell>
+              <NeTableCell :data-label="t('table.actions')">
+                <div class="flex lg:justify-end">
+                  <NeDropdown
+                    :items="rowMenu(pullRequest)"
+                    align-to-right
+                    :open-menu-aria-label="t('common.open_menu')"
+                  />
+                </div>
+              </NeTableCell>
+            </NeTableRow>
+          </NeTableBody>
+          <template v-if="!isFirstLoad" #paginator>
+            <NePaginator
+              :current-page="currentPage"
+              :total-rows="rowCount"
+              :page-size="pageSize"
+              :page-sizes="[5, 10, 25, 50, 100]"
+              :previous-label="t('table.previous_page')"
+              :next-label="t('table.next_page')"
+              :nav-pagination-label="t('table.pagination')"
+              :range-of-total-label="t('table.range_of_total')"
+              :page-size-label="t('table.page_size')"
+              @select-page="currentPage = $event"
+              @select-page-size="pageSize = $event"
+            />
+          </template>
+        </NeTable>
+
+        <!-- one row for each update, with its pull requests below it -->
+        <NeTable
+          v-else
+          :aria-label="t('table.pull_requests')"
+          :loading="isFirstLoad"
+          :skeleton-columns="3"
+          :skeleton-rows="8"
+          :sort-key="groupSortKey"
+          :sort-descending="sortDescending"
+          card-breakpoint="lg"
+        >
+          <NeTableHead>
+            <NeTableHeadCell sortable column-key="title" @sort="onSort">
+              {{ t('table.update') }}
+            </NeTableHeadCell>
+            <NeTableHeadCell sortable column-key="count" @sort="onSort">
+              {{ t('table.count') }}
+            </NeTableHeadCell>
+            <NeTableHeadCell sortable column-key="createdAt" @sort="onSort">
+              {{ t('table.opened') }}
+            </NeTableHeadCell>
+          </NeTableHead>
+          <NeTableBody>
+            <template v-for="group in pageGroups" :key="group.key">
+              <NeTableRow>
+                <NeTableCell :data-label="t('table.update')">
+                  <button
+                    type="button"
+                    class="focus-visible:ring-primary-500 dark:focus-visible:ring-primary-300 flex items-start gap-2 justify-self-start rounded-sm text-left font-medium hover:underline focus:outline-hidden focus-visible:ring-2"
+                    :aria-expanded="expandedGroups.has(group.key)"
+                    @click="toggleGroup(group)"
+                  >
+                    <FontAwesomeIcon
+                      :icon="expandedGroups.has(group.key) ? faChevronUp : faChevronDown"
+                      class="mt-1 size-3 shrink-0"
+                      aria-hidden="true"
+                    />
+                    {{ group.update }}
+                  </button>
+                </NeTableCell>
+                <NeTableCell :data-label="t('table.count')">
+                  <div>
+                    <div>{{ group.pullRequests.length }}</div>
+                    <!-- a repository can have the same update twice, on different branches -->
+                    <div
+                      v-if="repositoryCount(group) !== group.pullRequests.length"
+                      class="text-tertiary-neutral"
+                    >
+                      {{ t('table.repositories_count', { count: repositoryCount(group) }, repositoryCount(group)) }}
+                    </div>
+                  </div>
+                </NeTableCell>
+                <NeTableCell :data-label="t('table.opened')">
+                  <div>
+                    <div class="whitespace-nowrap">{{ formatDate(group.createdAt) }}</div>
+                    <div class="text-tertiary-neutral whitespace-nowrap">
+                      {{ formatAge(group.createdAt) }}
+                    </div>
+                  </div>
+                </NeTableCell>
+              </NeTableRow>
+              <template v-if="expandedGroups.has(group.key)">
+                <NeTableRow v-for="pullRequest in group.pullRequests" :key="pullRequest.url">
+                  <NeTableCell :data-label="t('table.repository')">
+                    <div>
+                      <a
+                        :href="pullRequest.url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="text-primary-700 dark:text-primary-500 focus-visible:ring-primary-500 dark:focus-visible:ring-primary-300 rounded-sm hover:underline focus:outline-hidden focus-visible:ring-2 lg:ml-5"
+                      >
+                        {{ pullRequest.repository }}
+                        <span class="text-tertiary-neutral whitespace-nowrap">
+                          #{{ pullRequest.number }}
+                          <FontAwesomeIcon
+                            :icon="faArrowUpRightFromSquare"
+                            class="ml-0.5 size-3"
+                            aria-hidden="true"
+                          />
+                        </span>
+                        <span class="sr-only">({{ t('table.opens_in_new_tab') }})</span>
+                      </a>
+                      <NeBadgeV2 v-if="pullRequest.draft" size="xs" kind="gray" class="ml-2">
+                        {{ t('table.draft') }}
+                      </NeBadgeV2>
+                    </div>
+                  </NeTableCell>
+                  <NeTableCell />
+                  <NeTableCell :data-label="t('table.opened')">
+                    <div>
+                      <div class="whitespace-nowrap">{{ formatDate(pullRequest.createdAt) }}</div>
+                      <div class="text-tertiary-neutral whitespace-nowrap">
+                        {{ formatAge(pullRequest.createdAt) }}
+                      </div>
+                    </div>
+                  </NeTableCell>
+                </NeTableRow>
+              </template>
+            </template>
+          </NeTableBody>
+          <template v-if="!isFirstLoad" #paginator>
+            <NePaginator
+              :current-page="currentPage"
+              :total-rows="rowCount"
+              :page-size="pageSize"
+              :page-sizes="[5, 10, 25, 50, 100]"
+              :previous-label="t('table.previous_page')"
+              :next-label="t('table.next_page')"
+              :nav-pagination-label="t('table.pagination')"
+              :range-of-total-label="t('table.range_of_total')"
+              :page-size-label="t('table.page_size')"
+              @select-page="currentPage = $event"
+              @select-page-size="pageSize = $event"
+            />
+          </template>
+        </NeTable>
+      </UpdatingTableContainer>
+    </template>
+
+    <p class="text-tertiary-neutral mt-8 max-w-2xl text-xs">{{ t('page.data_source') }}</p>
+
+    <SettingsDrawer
+      :is-shown="isShownSettings"
+      :settings="settings"
+      @close="isShownSettings = false"
+      @save="saveFromDrawer"
+    />
+  </main>
+</template>

@@ -1,0 +1,73 @@
+/* Font Awesome styles, in a layer below Tailwind CSS */
+@import '@fortawesome/fontawesome-svg-core/styles.css' layer(fontawesome);
+
+@import 'tailwindcss';
+
+/* Poppins Regular and Medium, the two weights of the design system */
+@import '@fontsource/poppins/400.css';
+@import '@fontsource/poppins/500.css';
+
+/* theme of @nethesis/vue-components */
+@import '@nethesis/vue-components/theme.css';
+@source '../../node_modules/@nethesis/vue-components';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-primary-50: var(--color-sky-50);
+  --color-primary-100: var(--color-sky-100);
+  --color-primary-200: var(--color-sky-200);
+  --color-primary-300: var(--color-sky-300);
+  --color-primary-400: var(--color-sky-400);
+  --color-primary-500: var(--color-sky-500);
+  --color-primary-600: var(--color-sky-600);
+  --color-primary-700: var(--color-sky-700);
+  --color-primary-800: var(--color-sky-800);
+  --color-primary-900: var(--color-sky-900);
+  --color-primary-950: var(--color-sky-950);
+
+  /* how long a reload runs before its indicator shows */
+  --duration-loading-delay: 500ms;
+  --animate-delayed-fade-in: fade-in 200ms ease-in var(--duration-loading-delay) both;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+/* semantic colors of the Nebula Design System */
+:root {
+  /* Elevation/L1 */
+  --elevation-1: var(--color-gray-50);
+  /* Text/Primary neutral */
+  --text-primary-neutral: var(--color-gray-900);
+  /* Text/Tertiary neutral */
+  --text-tertiary-neutral: var(--color-gray-600);
+}
+.dark {
+  --elevation-1: var(--color-gray-900);
+  --text-primary-neutral: var(--color-gray-50);
+  --text-tertiary-neutral: var(--color-gray-400);
+}
+@theme inline {
+  --color-elevation-1: var(--elevation-1);
+  --color-primary-neutral: var(--text-primary-neutral);
+  --color-tertiary-neutral: var(--text-tertiary-neutral);
+}
+
+@layer base {
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+
+  body {
+    @apply bg-elevation-1 text-primary-neutral text-sm;
+    font-family: 'Poppins', ui-sans-serif, system-ui, sans-serif;
+  }
+}
