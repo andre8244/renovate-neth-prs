@@ -37,8 +37,12 @@
     "filter_options": "Filter options",
     "summary": "{shown} of {total} pull request | {shown} of {total} pull requests",
     "hidden_by_settings": "{count} hidden by your settings",
-    "show_hidden": "Show hidden",
-    "hidden_by_you": "{count} hidden by you"
+    "hidden_by_you": "{count} hidden by you",
+    "visibility": "Visibility",
+    "not_hidden": "Not hidden",
+    "hidden": "Hidden",
+    "all": "All",
+    "reset_selection": "Reset selection"
   },
   "table": {
     "pull_requests": "Pull requests",
@@ -82,7 +86,8 @@
     "edit_settings": "Edit settings",
     "rate_limit_token": "GitHub limits the searches of each account. The page tries again at {time}.",
     "token_refused": "GitHub refuses your token: it may have expired or been revoked. Enter a new token in the settings.",
-    "all_hidden_by_you": "You hid every pull request that your settings show."
+    "all_hidden_by_you": "You hid every pull request that your settings show.",
+    "show_hidden": "Show hidden"
   },
   "settings": {
     "title": "Settings",

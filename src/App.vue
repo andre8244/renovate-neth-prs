@@ -17,7 +17,6 @@ import {
 import {
   NeBadgeV2,
   NeButton,
-  NeDropdown,
   NeDropdownFilterV2,
   NeEmptyState,
   NeHeading,
@@ -38,6 +37,7 @@ import {
   type NeDropdownItem,
   type SortEvent,
 } from '@nethesis/vue-components'
+import ActionsMenu from '@/components/ActionsMenu.vue'
 import MergeDrawer from '@/components/MergeDrawer.vue'
 import SettingsDrawer from '@/components/SettingsDrawer.vue'
 import UpdatingTableContainer from '@/components/UpdatingTableContainer.vue'
@@ -209,7 +209,6 @@ type View = {
   groupSortKey: GroupSortKey
   sortDescending: boolean
   pageSize: number
-  showHidden: boolean
 }
 
 const VIEW_KEY = 'renovate-neth-prs:view:v1'
@@ -219,25 +218,45 @@ const sortKey = ref<SortKey>(savedView.sortKey ?? 'createdAt')
 const groupSortKey = ref<GroupSortKey>(savedView.groupSortKey ?? 'createdAt')
 const sortDescending = ref(savedView.sortDescending ?? false)
 const pageSize = ref(savedView.pageSize ?? 25)
-const showHidden = ref(savedView.showHidden ?? false)
 
-watch([grouped, sortKey, groupSortKey, sortDescending, pageSize, showHidden], () => {
+watch([grouped, sortKey, groupSortKey, sortDescending, pageSize], () => {
   saveToStorage(VIEW_KEY, {
     grouped: grouped.value,
     sortKey: sortKey.value,
     groupSortKey: groupSortKey.value,
     sortDescending: sortDescending.value,
     pageSize: pageSize.value,
-    showHidden: showHidden.value,
   } satisfies View)
 })
 
-// the pull requests the table can show: without the hidden ones, unless asked
-const shownPullRequests = computed(() =>
-  showHidden.value
-    ? visiblePullRequests.value
-    : visiblePullRequests.value.filter((pullRequest) => !reasonOf(pullRequest)),
-)
+// visibility filter: the pull requests hidden by the user, the others, or all of them
+
+type Visibility = 'notHidden' | 'hidden' | 'all'
+
+const visibilityOptions = computed<NeDropdownFilterV2Option[]>(() => [
+  { id: 'notHidden', label: t('toolbar.not_hidden') },
+  { id: 'hidden', label: t('toolbar.hidden') },
+  { id: 'all', label: t('toolbar.all') },
+])
+
+function visibilityOption(id: Visibility): NeDropdownFilterV2Option[] {
+  return visibilityOptions.value.filter((option) => option.id === id)
+}
+
+const visibilityFilter = ref<NeDropdownFilterV2Option[]>(visibilityOption('notHidden'))
+const visibility = computed(() => (visibilityFilter.value[0]?.id ?? 'notHidden') as Visibility)
+
+function showVisibility(id: Visibility) {
+  visibilityFilter.value = visibilityOption(id)
+}
+
+const shownPullRequests = computed(() => {
+  if (visibility.value === 'all') {
+    return visiblePullRequests.value
+  }
+  const wanted = visibility.value === 'hidden'
+  return visiblePullRequests.value.filter((pullRequest) => !!reasonOf(pullRequest) === wanted)
+})
 
 const textFilter = ref('')
 const repositoryFilter = ref<NeDropdownFilterV2Option[]>([])
@@ -248,11 +267,17 @@ const repositoryOptions = computed<NeDropdownFilterV2Option[]>(() =>
     .map((repository) => ({ id: repository, label: repository })),
 )
 
-const hasFilters = computed(() => textFilter.value.trim() !== '' || repositoryFilter.value.length > 0)
+const hasFilters = computed(
+  () =>
+    textFilter.value.trim() !== '' ||
+    repositoryFilter.value.length > 0 ||
+    visibility.value !== 'notHidden',
+)
 
 function resetFilters() {
   textFilter.value = ''
   repositoryFilter.value = []
+  showVisibility('notHidden')
 }
 
 const filteredPullRequests = computed(() => {
@@ -323,7 +348,7 @@ const pageGroups = computed(() =>
 )
 
 // a search, a filter, a sort or a new size brings the table back to its first page
-watch([textFilter, repositoryFilter, grouped, activeSortKey, sortDescending, pageSize, showHidden], () => {
+watch([textFilter, repositoryFilter, visibility, grouped, activeSortKey, sortDescending, pageSize], () => {
   currentPage.value = 1
 })
 watch(rowCount, (count) => {
@@ -588,12 +613,12 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
         {{
           t(
             'toolbar.summary',
-            { shown: filteredPullRequests.length, total: shownPullRequests.length },
-            shownPullRequests.length,
+            { shown: filteredPullRequests.length, total: visiblePullRequests.length },
+            visiblePullRequests.length,
           )
         }}<template v-if="hiddenCount">
           · {{ t('toolbar.hidden_by_settings', { count: hiddenCount }) }}</template
-        ><template v-if="hiddenByYouCount && !showHidden">
+        ><template v-if="hiddenByYouCount">
           · {{ t('toolbar.hidden_by_you', { count: hiddenByYouCount }) }}</template
         >
       </p>
@@ -621,6 +646,20 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
           :clear-search-label="t('common.clear_search')"
           :options-filter-placeholder="t('toolbar.filter_options')"
         />
+        <NeDropdownFilterV2
+          v-model="visibilityFilter"
+          kind="radio"
+          :label="t('toolbar.visibility')"
+          :options="visibilityOptions"
+          show-radio-selection
+          :clear-filter-label="t('toolbar.reset_selection')"
+          :custom-action-label="t('toolbar.reset_selection')"
+          @custom-action="showVisibility('notHidden')"
+          :open-menu-aria-label="t('toolbar.open_filter')"
+          :no-options-label="t('toolbar.no_options')"
+          :more-options-hidden-label="t('toolbar.more_options_hidden')"
+          :clear-search-label="t('common.clear_search')"
+        />
         <NeSortDropdown
           v-model:sort-key="activeSortKey"
           v-model:sort-descending="sortDescending"
@@ -633,7 +672,6 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
           :descending-label="t('toolbar.descending')"
         />
         <NeToggle v-model="grouped" :label="t('toolbar.group_by_update')" />
-        <NeToggle v-model="showHidden" :label="t('toolbar.show_hidden')" />
         <NeButton kind="tertiary" @click="resetFilters">{{ t('toolbar.reset_filters') }}</NeButton>
       </div>
 
@@ -674,8 +712,8 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
         :description="t('states.all_hidden_by_you')"
         class="bg-white dark:bg-gray-950"
       >
-        <NeButton kind="tertiary" size="lg" @click="showHidden = true">
-          {{ t('toolbar.show_hidden') }}
+        <NeButton kind="tertiary" size="lg" @click="showVisibility('hidden')">
+          {{ t('states.show_hidden') }}
         </NeButton>
       </NeEmptyState>
 
@@ -747,9 +785,8 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
               </NeTableCell>
               <NeTableCell :data-label="t('table.actions')">
                 <div class="flex lg:justify-end">
-                  <NeDropdown
+                  <ActionsMenu
                     :items="rowMenu(pullRequest)"
-                    align-to-right
                     :open-menu-aria-label="t('common.open_menu')"
                   />
                 </div>
@@ -849,9 +886,8 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                       </template>
                       {{ t('table.merge') }}<span class="sr-only">&nbsp;{{ group.update }}</span>
                     </NeButton>
-                    <NeDropdown
+                    <ActionsMenu
                       :items="groupMenu(group)"
-                      align-to-right
                       :open-menu-aria-label="t('common.open_menu')"
                     />
                   </div>
@@ -902,9 +938,8 @@ watch(locale, (value) => document.documentElement.setAttribute('lang', value), {
                   </NeTableCell>
                   <NeTableCell :data-label="t('table.actions')">
                     <div class="flex lg:justify-end">
-                      <NeDropdown
+                      <ActionsMenu
                         :items="rowMenu(pullRequest, true)"
-                        align-to-right
                         :open-menu-aria-label="t('common.open_menu')"
                       />
                     </div>

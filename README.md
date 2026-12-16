@@ -13,8 +13,8 @@ https://andre8244.github.io/renovate-neth-prs/
   (`localStorage`); **Settings › Copy link** shares them with a colleague, who can save them.
 - Groups the pull requests of the same update, such as one dependency bumped in every module.
 - Hides single pull requests, or every pull request of an update, from the menu of a row:
-  they show again when Renovate moves them to a new version. **Show hidden** lists them, to
-  unhide them. Hidden pull requests stay in your browser, never in shared links.
+  they show again when Renovate moves them to a new version. The **Visibility** filter lists
+  them, to unhide them. Hidden pull requests stay in your browser, never in shared links.
 - Refreshes every 15 minutes while the page is visible, and keeps the last result for the next
   visit.
 
